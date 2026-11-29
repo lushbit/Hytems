@@ -143,11 +143,6 @@ public final class ItemUiSupport {
         cmd.set(selector + ".Style.Pressed.Background", iconPath);
     }
 
-    public static void setButtonIconHoverOnly(@Nonnull UICommandBuilder cmd, @Nonnull String selector, @Nonnull String iconPath) {
-        cmd.set(selector + ".Style.Hovered.Background", iconPath);
-        cmd.set(selector + ".Style.Pressed.Background", iconPath);
-    }
-
     private static ItemQuality itemQuality(Item item) {
         if (item == null) return null;
         try {

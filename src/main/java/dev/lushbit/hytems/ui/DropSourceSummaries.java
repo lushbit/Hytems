@@ -2,6 +2,7 @@ package dev.lushbit.hytems.ui;
 import dev.lushbit.hytems.asset.DropSourceParser;
 import dev.lushbit.hytems.asset.PrefabDropMetadataRegistry;
 import dev.lushbit.hytems.asset.MobMetadataRegistry;
+import dev.lushbit.hytems.asset.NpcRoles;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
@@ -11,7 +12,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 public final class DropSourceSummaries {
     private static final Set<String> EXCLUDED_DROP_SOURCE_NAMES = Set.of(
@@ -21,13 +21,6 @@ public final class DropSourceSummaries {
     );
 
     private DropSourceSummaries() {
-    }
-
-    public static List<DisplayDropSource> summarizeMobDrops(List<String> dropSources) {
-        List<DisplayDropSource> summaries = summarize(dropSources);
-        return summaries.stream()
-                .filter(DropSourceSummaries::shouldDisplayInMobCarousel)
-                .collect(Collectors.toCollection(ArrayList::new));
     }
 
     public static boolean shouldDisplayInMobCarousel(@Nonnull DisplayDropSource summary) {
@@ -40,7 +33,7 @@ public final class DropSourceSummaries {
                 && !isExcludedDropSource(summary);
     }
 
-    public static List<DisplayDropSource> summarize(List<String> dropSources) {
+    public static List<DisplayDropSource> summarize(List<String> dropSources, String language) {
         Map<String, DisplayDropSource> summaries = new LinkedHashMap<>();
         if (dropSources == null) {
             return new ArrayList<>();
@@ -48,7 +41,7 @@ public final class DropSourceSummaries {
 
         for (String dropSourceId : dropSources) {
             for (DropSourceParser.ParsedDropSource parsed : expandDropSource(dropSourceId)) {
-                String displayName = displayName(parsed);
+                String displayName = displayName(parsed, language);
                 String groupingKey = groupingKey(parsed, displayName);
 
                 DisplayDropSource summary = summaries.computeIfAbsent(
@@ -146,12 +139,12 @@ public final class DropSourceSummaries {
         return parsed.kind.name() + ":" + displayName + ":" + (parsed.normalizedId != null ? parsed.normalizedId : "");
     }
 
-    private static String displayName(DropSourceParser.ParsedDropSource parsed) {
+    private static String displayName(DropSourceParser.ParsedDropSource parsed, String language) {
         switch (parsed.kind) {
             case CROP:
                 return TextFormatters.cropSourceName(parsed.cropType, parsed.cropZone);
             case MOB:
-                return TextFormatters.mobName(parsed.mobType != null ? parsed.mobType : parsed.sourceName);
+                return TextFormatters.mobName(parsed.mobType != null ? parsed.mobType : parsed.sourceName, language);
             case STRUCTURE:
                 PrefabDropMetadataRegistry.PrefabDropMetadata metadata = PrefabDropMetadataRegistry.lookup(parsed.rawName);
                 if (metadata.hasContainerDisplayName()) {
@@ -183,50 +176,20 @@ public final class DropSourceSummaries {
         }
     }
 
-    public static List<DisplayDropSource> suppressGenericMobEntries(List<DisplayDropSource> summaries) {
+    private static List<DisplayDropSource> suppressGenericMobEntries(List<DisplayDropSource> summaries) {
         List<DisplayDropSource> filtered = new ArrayList<>(summaries);
         filtered.removeIf(candidate -> {
-            if (candidate.kind != DropSourceParser.DropSourceKind.MOB) {
-                return false;
-            }
-
-            String normalizedCandidate = candidate.displayName.toLowerCase(Locale.ENGLISH);
-            if (normalizedCandidate.contains(" ")) {
-                return false;
-            }
-
-            String prefix = normalizedCandidate + " ";
-            int matchingVariants = 0;
-            boolean hasCombatVariant = false;
-            for (DisplayDropSource other : summaries) {
-                if (other == candidate || other.kind != DropSourceParser.DropSourceKind.MOB) {
-                    continue;
-                }
-
-                String normalizedOther = other.displayName.toLowerCase(Locale.ENGLISH);
-                if (!normalizedOther.startsWith(prefix)) {
-                    continue;
-                }
-
-                String suffix = normalizedOther.substring(prefix.length()).trim();
-                if (suffix.isEmpty()) {
-                    continue;
-                }
-
-                String firstWord = suffix.contains(" ") ? suffix.substring(0, suffix.indexOf(' ')) : suffix;
-                if (isLifecycleVariant(firstWord)) {
-                    return false;
-                }
-
-                matchingVariants++;
-                if (isCombatVariant(firstWord)) {
-                    hasCombatVariant = true;
-                }
-            }
-
-            return hasCombatVariant || matchingVariants >= 3;
+            if (candidate.kind != DropSourceParser.DropSourceKind.MOB || isRole(candidate)) return false;
+            String name = " " + candidate.displayName.toLowerCase(Locale.ENGLISH) + " ";
+            return summaries.stream().anyMatch(other -> other != candidate
+                    && other.kind == DropSourceParser.DropSourceKind.MOB && isRole(other)
+                    && (" " + other.displayName.toLowerCase(Locale.ENGLISH) + " ").contains(name));
         });
         return filtered;
+    }
+
+    private static boolean isRole(DisplayDropSource summary) {
+        return summary.previewSource != null && NpcRoles.builderInfo(summary.previewSource.mobType) != null;
     }
 
     private static boolean isExcludedDropSource(@Nonnull DisplayDropSource summary) {
@@ -252,47 +215,6 @@ public final class DropSourceSummaries {
                 .toLowerCase(Locale.ENGLISH)
                 .trim();
         return EXCLUDED_DROP_SOURCE_NAMES.contains(normalizedRawName);
-    }
-
-    private static boolean isLifecycleVariant(String token) {
-        return token.equals("foal")
-                || token.equals("calf")
-                || token.equals("kid")
-                || token.equals("piglet")
-                || token.equals("chick")
-                || token.equals("lamb")
-                || token.equals("sapling")
-                || token.equals("seedling")
-                || token.equals("sproutling")
-                || token.equals("harvest")
-                || token.equals("produce")
-                || token.equals("poop")
-                || token.equals("skeleton")
-                || token.equals("undead");
-    }
-
-    private static boolean isCombatVariant(String token) {
-        return token.equals("archer")
-                || token.equals("archmage")
-                || token.equals("fighter")
-                || token.equals("footman")
-                || token.equals("gunner")
-                || token.equals("guard")
-                || token.equals("hunter")
-                || token.equals("knight")
-                || token.equals("lancer")
-                || token.equals("mage")
-                || token.equals("marauder")
-                || token.equals("praetorian")
-                || token.equals("priest")
-                || token.equals("ranger")
-                || token.equals("scout")
-                || token.equals("shaman")
-                || token.equals("soldier")
-                || token.equals("sorcerer")
-                || token.equals("stalker")
-                || token.equals("warrior")
-                || token.equals("wizard");
     }
 
     public static final class DisplayDropSource {

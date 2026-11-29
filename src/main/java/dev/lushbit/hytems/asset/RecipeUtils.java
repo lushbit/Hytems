@@ -59,6 +59,11 @@ public final class RecipeUtils {
         return false;
     }
 
+    public static boolean hasBench(@Nonnull CraftingRecipe recipe) {
+        BenchRequirement[] benches = recipe.getBenchRequirement();
+        return benches != null && benches.length > 0;
+    }
+
     public static boolean hasSalvagerBench(@Nonnull CraftingRecipe recipe) {
         try {
             BenchRequirement[] benches = recipe.getBenchRequirement();

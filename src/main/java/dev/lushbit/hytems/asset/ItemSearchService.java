@@ -11,7 +11,6 @@ import dev.lushbit.hytems.ui.ItemUiSupport;
 import dev.lushbit.hytems.ui.TextFormatters;
 
 import javax.annotation.Nonnull;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -96,19 +95,6 @@ public final class ItemSearchService {
                 .collect(Collectors.toList());
     }
 
-    public boolean isValidCategory(String category) {
-        ensureSearchIndexes(HytemsPlugin.ITEMS);
-        if (category != null && VALID_CATEGORIES.contains(category.toLowerCase(Locale.ENGLISH))) return true;
-        return resolveNativeCategoryPath(category) != null;
-    }
-
-    public boolean isValidModSearch(String query) {
-        ensureSearchIndexes(HytemsPlugin.ITEMS);
-        if (query == null || query.isEmpty()) return false;
-        String normalized = query.toLowerCase(Locale.ENGLISH);
-        return modSearchNamesByPack.values().stream().anyMatch(name -> name.contains(normalized));
-    }
-
     public boolean isValidCategoryTag(String query) {
         return resolveCategoryQuery(query).category != null;
     }
@@ -159,20 +145,20 @@ public final class ItemSearchService {
             switch (category) {
                 case "weapon":
                 case "weapons":
-                    return hasComponent(item, "Weapon") || containsAny(itemId, "Sword", "Bow", "Staff", "Axe", "Dagger");
+                    return item.getWeapon() != null || containsAny(itemId, "Sword", "Bow", "Staff", "Axe", "Dagger");
                 case "tool":
                 case "tools":
-                    return hasComponent(item, "Tool") || containsAny(itemId, "Pickaxe", "Hoe", "Shovel");
+                    return item.getTool() != null || containsAny(itemId, "Pickaxe", "Hoe", "Shovel");
                 case "armor":
                 case "armour":
-                    return hasComponent(item, "Armor") || containsAny(itemId, "Helmet", "Chestplate", "Leggings", "Boots");
+                    return item.getArmor() != null || containsAny(itemId, "Helmet", "Chestplate", "Leggings", "Boots");
                 case "block":
                 case "blocks":
-                    return hasComponent(item, "Block") || isBlock(item);
+                    return item.hasBlockType();
                 case "food":
                 case "consumable":
                 case "consumables":
-                    return hasComponent(item, "Consumable") || containsAny(itemId, "Food", "Potion", "Ingredient");
+                    return item.isConsumable() || containsAny(itemId, "Food", "Potion", "Ingredient");
                 case "material":
                 case "materials":
                 case "resource":
@@ -181,7 +167,7 @@ public final class ItemSearchService {
                 case "furniture":
                     return containsAny(itemId, "Chair", "Table", "Bed", "Torch");
                 case "craftable":
-                    return !HytemsPlugin.recipeManager.getCraftingRecipes(itemId).isEmpty() && !isFromTodoBench(itemId);
+                    return isCraftable(itemId);
                 case "ingredient":
                 case "ingredients":
                     return itemId.contains("Ingredient");
@@ -191,7 +177,7 @@ public final class ItemSearchService {
                 case "runes":
                     return item.getAbility() != null || itemId.toLowerCase(Locale.ENGLISH).startsWith("rune_");
                 default:
-                    return itemId.toLowerCase(Locale.ENGLISH).contains(category) || hasComponent(item, category);
+                    return itemId.toLowerCase(Locale.ENGLISH).contains(category);
             }
         } catch (Exception e) {
             System.err.println("[Hytems] Error checking category for " + itemId + ": " + e.getMessage());
@@ -260,12 +246,6 @@ public final class ItemSearchService {
         }
         indexedItemCount = items.size();
         indexedGeneration = assetGeneration;
-    }
-
-    private String resolveNativeCategoryPath(String category) {
-        if (category == null || category.isEmpty()) return null;
-        ensureSearchIndexes(HytemsPlugin.ITEMS);
-        return nativeCategoryAliases.get(category.toLowerCase(Locale.ENGLISH));
     }
 
     private CategoryQuery resolveCategoryQuery(String query) {
@@ -353,16 +333,27 @@ public final class ItemSearchService {
     }
 
     private boolean isCraftable(String itemId) {
-        return !HytemsPlugin.recipeManager.getCraftingRecipes(itemId).isEmpty() && !isFromTodoBench(itemId);
+        return HytemsPlugin.recipeManager.getCraftingRecipes(itemId).stream().anyMatch(RecipeUtils::hasBench)
+                && !isFromTodoBench(itemId);
     }
 
     private boolean isHiddenFromSearch(Item item) {
         try {
             ItemQuality quality = item == null ? null : ItemQuality.getAssetMap().getAsset(item.getQualityIndex());
-            return quality != null && (quality.isHiddenFromSearch() || HIDDEN_QUALITIES.contains(quality.getId()));
+            if (quality == null) return false;
+            if (isHiddenQuality(quality)) return true;
+            if (item.getQualityIndex() != ItemQuality.getAssetMap().getIndex("Default")) return false;
+            Object parentId = item.getData() == null ? null : item.getData().getParentKey();
+            Item parent = parentId == null ? null : HytemsPlugin.ITEMS.get(String.valueOf(parentId));
+            ItemQuality parentQuality = parent == null ? null : ItemQuality.getAssetMap().getAsset(parent.getQualityIndex());
+            return parentQuality != null && "Developer".equals(parentQuality.getId());
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    private static boolean isHiddenQuality(ItemQuality quality) {
+        return quality.isHiddenFromSearch() || HIDDEN_QUALITIES.contains(quality.getId());
     }
 
     private boolean matchesBoolean(String filter, boolean value) {
@@ -424,40 +415,6 @@ public final class ItemSearchService {
         return item.getCategories()[0];
     }
 
-    private boolean hasComponent(Item item, String componentName) {
-        if (item == null || componentName == null || componentName.isEmpty()) return false;
-
-        if (tryInvokeNoArg(item, "get" + componentName) != null) return true;
-
-        try {
-            Method hasComponent = Item.class.getMethod("hasComponent", String.class);
-            Object hasComponentResult = hasComponent.invoke(item, componentName);
-            if (hasComponentResult instanceof Boolean && (Boolean) hasComponentResult) return true;
-
-            Method getComponent = Item.class.getMethod("getComponent", String.class);
-            if (getComponent.invoke(item, componentName) != null) return true;
-
-            Object itemType = tryInvokeNoArg(item, "getItemType");
-            return itemType != null && itemType.toString().toLowerCase(Locale.ENGLISH)
-                    .contains(componentName.toLowerCase(Locale.ENGLISH));
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    private boolean isBlock(Item item) {
-        Object itemType = tryInvokeNoArg(item, "getItemType");
-        return itemType != null && itemType.toString().toLowerCase(Locale.ENGLISH).contains("block");
-    }
-
-    private Object tryInvokeNoArg(Item item, String methodName) {
-        try {
-            return Item.class.getMethod(methodName).invoke(item);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
     private String translatedName(Map.Entry<String, Item> entry) {
         return translatedName(entry.getKey(), entry.getValue());
     }
@@ -467,17 +424,6 @@ public final class ItemSearchService {
                 itemId,
                 ignored -> ItemUiSupport.translatedName(playerRef, item, itemId)
         );
-    }
-
-    private List<Map.Entry<String, Item>> getBaseResults(Map<String, Item> items) {
-        String cacheKey = baseCacheKey(this.playerRef);
-        Integer cachedCount = BASE_RESULTS_ITEM_COUNT.get(cacheKey);
-        List<Map.Entry<String, Item>> cachedResults = BASE_RESULTS_CACHE.get(cacheKey);
-        if (cachedCount != null && cachedCount == items.size() && cachedResults != null && !cachedResults.isEmpty()) {
-            return cachedResults;
-        }
-
-        return buildBaseResults(items, cacheKey);
     }
 
     private List<Map.Entry<String, Item>> buildBaseResults(Map<String, Item> items, String cacheKey) {

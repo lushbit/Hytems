@@ -19,9 +19,12 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class ItemDescriptionResolver {
     private static final int MAX_DEPTH = 8;
+    private static final Pattern MESSAGE_MARKUP = Pattern.compile("(?i)<msg\\s+key\\s*=\\s*[\"']([^\"']+)[\"']\\s*/?>");
 
     private ItemDescriptionResolver() {
     }
@@ -37,8 +40,21 @@ final class ItemDescriptionResolver {
         }
 
         String effects = effectsTooltip(language, item);
-        if (effects.isEmpty()) return text;
-        return text.isEmpty() ? effects : text + "\n\n" + effects;
+        if (effects.isEmpty()) return expandMessages(language, text, 0);
+        return expandMessages(language, text.isEmpty() ? effects : text + "\n\n" + effects, 0);
+    }
+
+    private static String expandMessages(String language, String text, int depth) {
+        if (depth > MAX_DEPTH || !text.contains("<msg")) return text;
+        Matcher matcher = MESSAGE_MARKUP.matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (matcher.find()) {
+            String key = matcher.group(1);
+            String message = I18nModule.get().getMessage(language, key);
+            boolean missing = message == null || message.equals(key);
+            matcher.appendReplacement(out, Matcher.quoteReplacement(missing ? "" : expandMessages(language, message, depth + 1)));
+        }
+        return matcher.appendTail(out).toString();
     }
 
     private static String effectsTooltip(String language, Item item) {

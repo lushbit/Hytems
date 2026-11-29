@@ -3,7 +3,6 @@ package dev.lushbit.hytems.asset;
 import java.text.Normalizer;
 import java.util.Locale;
 
-/** Search normalization shared by item and mob browsers. */
 public final class SearchText {
     private SearchText() {
     }

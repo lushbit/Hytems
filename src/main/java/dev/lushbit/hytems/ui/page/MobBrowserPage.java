@@ -18,13 +18,16 @@ import dev.lushbit.hytems.asset.BossRegistry;
 import dev.lushbit.hytems.asset.MobMetadataRegistry;
 import dev.lushbit.hytems.asset.SearchText;
 import dev.lushbit.hytems.ui.HytemsUiTemplates;
+import dev.lushbit.hytems.ui.BossText;
 import dev.lushbit.hytems.ui.MobPortraitResolver;
 import dev.lushbit.hytems.ui.TextFormatters;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 
 public class MobBrowserPage extends InteractiveCustomUIPage<MobBrowserPage.MobBrowserData> {
     private static final int MOBS_PER_ROW = 8;
@@ -47,7 +50,6 @@ public class MobBrowserPage extends InteractiveCustomUIPage<MobBrowserPage.MobBr
         this(playerRef, openedFromBrowser, null);
     }
 
-    /** @param state search, page and filter to restore when returning from a mob or boss overview */
     public MobBrowserPage(@Nonnull PlayerRef playerRef, boolean openedFromBrowser, State state) {
         super(playerRef, CustomPageLifetime.CanDismiss, MobBrowserData.CODEC);
         this.playerRef = playerRef;
@@ -185,20 +187,23 @@ public class MobBrowserPage extends InteractiveCustomUIPage<MobBrowserPage.MobBr
         if (this.bossesOnly) {
             allMobs = allMobs.stream().filter(BossRegistry::isRepresentative).toList();
         }
-        if (query.isEmpty()) {
-            this.filteredMobs = allMobs;
-            return;
-        }
+        Map<String, String> names = new HashMap<>();
+        for (String mobId : allMobs) names.put(mobId, mobName(mobId));
 
         List<String> matches = new ArrayList<>();
         for (String mobId : allMobs) {
-            String name = TextFormatters.mobName(mobId);
-            if (SearchText.matches(mobId, query) || SearchText.matches(name, query)
+            String name = names.get(mobId);
+            if (query.isEmpty() || SearchText.matches(mobId, query) || SearchText.matches(name, query)
                     || (BossRegistry.isRepresentative(mobId) && SearchText.matches("boss", query))) {
                 matches.add(mobId);
             }
         }
+        matches.sort(Comparator.comparing(names::get, String.CASE_INSENSITIVE_ORDER));
         this.filteredMobs = matches;
+    }
+
+    private String mobName(@Nonnull String mobId) {
+        return TextFormatters.mobName(mobId, BossText.language(this.playerRef));
     }
 
     private void renderMobs(@Nonnull UICommandBuilder cmd, @Nonnull UIEventBuilder events) {
@@ -229,12 +234,9 @@ public class MobBrowserPage extends InteractiveCustomUIPage<MobBrowserPage.MobBr
                                @Nonnull String rowSelector, int index, @Nonnull String mobId) {
         cmd.append(rowSelector, HytemsUiTemplates.MOB_CARD);
         String selector = rowSelector + "[" + index + "]";
-        String portraitPath = MobPortraitResolver.resolvePortraitPath(mobId);
-        boolean hasPortrait = portraitPath != null && !portraitPath.isEmpty();
-        cmd.set(selector + " #MobName.Text", shortenGridLabel(TextFormatters.mobName(mobId)));
+        cmd.set(selector + " #MobName.Text", shortenGridLabel(mobName(mobId)));
         cmd.set(selector + " #CardBackground.Background", "hytems/textures/rarity_default.png");
-        cmd.set(selector + " #MobPortrait.Visible", true);
-        cmd.set(selector + " #MobPortrait.Background", hasPortrait ? portraitPath : MobPortraitResolver.FALLBACK_PORTRAIT_PATH);
+        MobPortraitResolver.show(cmd, selector + " #MobPortrait", mobId);
         cmd.set(selector + " #BossBadge.Visible", BossRegistry.isRepresentative(mobId));
         events.addEventBinding(
                 CustomUIEventBindingType.Activating,

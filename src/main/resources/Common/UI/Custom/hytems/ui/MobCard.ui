@@ -28,6 +28,12 @@ Group {
         Background: #000000(0);
         Visible: true;
       }
+
+      AssetImage #MobPortraitIcon {
+        Anchor: (Width: 62, Height: 62);
+        FallbackTexturePath: "UI/Custom/hytems/textures/mob_missing.png";
+        Visible: false;
+      }
     }
 
     Group #BossBadge {

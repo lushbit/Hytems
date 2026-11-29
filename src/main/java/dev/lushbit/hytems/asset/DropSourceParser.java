@@ -398,10 +398,6 @@ public final class DropSourceParser {
         public String cropZone;
         public String cropStage;
 
-        public boolean isMobSource() {
-            return this.kind == DropSourceKind.MOB;
-        }
-
         public boolean isCropSource() {
             return this.kind == DropSourceKind.CROP;
         }

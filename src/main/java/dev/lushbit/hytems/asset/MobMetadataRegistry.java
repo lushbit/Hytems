@@ -50,9 +50,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 public final class MobMetadataRegistry {
-    private static final MobMetadata EMPTY = new MobMetadata("", "Unknown", null,
+    private static final MobMetadata EMPTY = new MobMetadata("", "Unknown",
             Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
     private static final String MISSING_ITEM_ID = "__HYTEMS_MISSING_ITEM__";
     private static final Map<String, MobMetadata> CACHE = new ConcurrentHashMap<>();
@@ -60,8 +63,12 @@ public final class MobMetadataRegistry {
     private static final Set<String> LOADING = ConcurrentHashMap.newKeySet();
     private static final Map<String, List<String>> PORTRAIT_HINTS = new ConcurrentHashMap<>();
     private static final Map<String, Set<String>> FLOCK_MEMBERS = new ConcurrentHashMap<>();
+    private static final ExecutorService LOADER = Executors.newFixedThreadPool(2, task -> {
+        Thread thread = new Thread(task, "Hytems-MobMetadata");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static volatile Set<String> deprecatedRoles;
-    private static volatile Set<String> deprecatedRoleKeys;
     private static volatile Map<String, String> portalWorlds;
     private static volatile Map<String, String> environmentBiomes;
     private static final Set<String> ROLE_STRUCTURE_KEYS = Set.of("Type", "Reference", "Parameters", "Modify");
@@ -83,7 +90,7 @@ public final class MobMetadataRegistry {
             return EMPTY;
         }
 
-        String normalized = canonicalMobId(mobId);
+        String normalized = MobCatalog.representative(canonicalMobId(mobId));
         MobMetadata cached = CACHE.get(normalized);
         if (cached != null) {
             return cached;
@@ -97,7 +104,7 @@ public final class MobMetadataRegistry {
             return;
         }
 
-        String normalized = canonicalMobId(mobId);
+        String normalized = MobCatalog.representative(canonicalMobId(mobId));
         if (CACHE.containsKey(normalized)) {
             return;
         }
@@ -106,11 +113,12 @@ public final class MobMetadataRegistry {
     }
 
     public static void markNpcDataDirty() {
+        NpcRoles.invalidate();
+        MobCatalog.invalidate();
         mobsByDropList = Collections.emptyMap();
         PORTRAIT_HINTS.clear();
         FLOCK_MEMBERS.clear();
         deprecatedRoles = null;
-        deprecatedRoleKeys = null;
         portalWorlds = null;
         environmentBiomes = null;
         BossRegistry.invalidate();
@@ -123,37 +131,18 @@ public final class MobMetadataRegistry {
         CACHE.clear();
         ITEM_ID_LOOKUP.clear();
         PORTRAIT_HINTS.clear();
+        NpcRoles.invalidate();
+        MobCatalog.invalidate();
         BossRegistry.invalidate();
         mobsByDropList = Collections.emptyMap();
     }
 
-    /**
-     * Ids the game itself ties a role to, most specific first: its Reference chain, then the
-     * authored Appearance (portrait icons are named after models) and MemoriesNameOverride. This
-     * lets variants like Coffer_Goblin_Miner, Risen_Knight or the Gobliterator phases reuse the
-     * portrait of the mob they are built from.
-     */
     @Nonnull
     public static List<String> portraitHints(String mobId) {
         if (mobId == null || mobId.isEmpty()) return Collections.emptyList();
         return PORTRAIT_HINTS.computeIfAbsent(normalizeId(mobId), MobMetadataRegistry::loadPortraitHints);
     }
 
-    /** Hytale parks retired content (the Goblin Duke, old goblin variants) in _Deprecated folders. */
-    public static boolean isDeprecatedRole(String roleId) {
-        Set<String> keys = deprecatedRoleKeys;
-        if (keys == null) {
-            Set<String> built = new LinkedHashSet<>();
-            for (String id : deprecatedRoleIds()) built.add(normalizeKey(id));
-            deprecatedRoleKeys = keys = Collections.unmodifiableSet(built);
-        }
-        return keys.contains(normalizeKey(roleId));
-    }
-
-    /**
-     * Spawn files named after a retired role belong to it, e.g. the Goblin_Duke_Phase_1 beacon that
-     * sent reinforcements during the Goblin Duke fight.
-     */
     private static boolean belongsToDeprecatedRole(String spawnId) {
         String key = normalizeId(spawnId).toLowerCase(Locale.ENGLISH);
         for (String roleId : deprecatedRoleIds()) {
@@ -174,7 +163,6 @@ public final class MobMetadataRegistry {
         return deprecatedRoles;
     }
 
-    /** Every NPC role id, including the ones the mob browser hides. */
     @Nonnull
     public static Set<String> allRoleIds() {
         LinkedHashSet<String> ids = new LinkedHashSet<>();
@@ -182,14 +170,12 @@ public final class MobMetadataRegistry {
         return ids;
     }
 
-    /** A string value authored on the role or inherited from its Reference chain, e.g. "_CombatConfig". */
     public static String inheritedRoleString(String roleId, String key) {
         BuilderInfo info = tryGetBuilderInfo(roleId);
         Object value = inheritedRoleValue(info, loadRoleConfig(info), key);
         return value instanceof String text && !text.isEmpty() ? text : null;
     }
 
-    /** The role's folder below NPC/Roles, e.g. "Boss/Goblin_Gobliterator". */
     public static String roleDirectory(String roleId) {
         String[] parts = rolePathParts(tryGetBuilderInfo(roleId));
         return parts.length <= 1 ? "" : String.join("/", java.util.Arrays.copyOf(parts, parts.length - 1));
@@ -226,54 +212,7 @@ public final class MobMetadataRegistry {
 
     @Nonnull
     public static List<String> knownMobIds() {
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
-        collectBuilderMobIds(ids);
-        collectSpawnMobIds(ids, currentWorldNpcSpawns());
-        collectSpawnMobIds(ids, currentBeaconNpcSpawns());
-        List<String> sorted = new ArrayList<>(ids);
-        // A boss is listed once (its first phase); its other phase roles are shown on the boss page.
-        // Dungeon-only bosses like Dungeon_Feastmaster_Boss stay visible despite the name filters.
-        sorted.removeIf(id -> isDeprecatedRole(id) || BossRegistry.isHiddenMember(id)
-                || (shouldHideFromMobBrowser(id) && !BossRegistry.isRepresentative(id)));
-        sorted.sort(Comparator.comparing(TextFormatters::mobName, String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(String.CASE_INSENSITIVE_ORDER));
-        return sorted;
-    }
-
-    private static boolean shouldHideFromMobBrowser(String mobId) {
-        if (mobId == null || mobId.isEmpty()) {
-            return true;
-        }
-
-        String normalized = normalizeKey(mobId);
-        if (normalized.equals("self") || normalized.equals("player")) {
-            return true;
-        }
-
-        // Wander_Circle / Wander_Rect / Wander_Simple are movement components, not mobs.
-        if (normalized.startsWith("wander")) {
-            return true;
-        }
-
-        // Script helpers and difficulty-specific hunt roles are implementation details, not
-        // distinct bestiary entries. Their data is driven by the hunt/encounter itself.
-        if (normalized.endsWith("marker")
-                || normalized.matches("bearvoidtakend[123]")
-                || normalized.equals("bearvoidtakententacle")) {
-            return true;
-        }
-
-        return normalized.contains("test")
-                || normalized.equals("blanktemplate")
-                || normalized.contains("component")
-                || normalized.contains("dungeon")
-                || normalized.contains("edible")
-                || normalized.equals("emptyrole")
-                || normalized.contains("goblindukephase")
-                || normalized.contains("tamed")
-                || normalized.contains("static")
-                || normalized.contains("template")
-                || normalized.contains("temple");
+        return MobCatalog.ids();
     }
 
     private static void ensureLoadedAsync(String mobId) {
@@ -281,7 +220,7 @@ public final class MobMetadataRegistry {
             return;
         }
 
-        Thread loader = new Thread(() -> {
+        Runnable task = () -> {
             try {
                 CACHE.put(mobId, load(mobId));
             } catch (Exception e) {
@@ -290,9 +229,16 @@ public final class MobMetadataRegistry {
             } finally {
                 LOADING.remove(mobId);
             }
-        }, "Hytems-MobMetadata-" + mobId);
-        loader.setDaemon(true);
-        loader.start();
+        };
+        try {
+            LOADER.execute(task);
+        } catch (RejectedExecutionException e) {
+            LOADING.remove(mobId);
+        }
+    }
+
+    public static void shutdown() {
+        LOADER.shutdownNow();
     }
 
     private static MobMetadata loadSafely(String mobId) {
@@ -335,12 +281,6 @@ public final class MobMetadataRegistry {
         }
     }
 
-    /**
-     * The BuilderManager does not only hold NPC roles: since 0.6.0 it also holds EncounterManager
-     * configs (Example_Boss, Example_Encounter, Encounter_Macro_*, ...) plus the action/sensor
-     * component builders. Only entries whose builder produces a Role are actual mobs - filtering by
-     * category keeps future asset types out of the browser without chasing their names.
-     */
     private static boolean isRoleBuilder(BuilderInfo info) {
         if (info == null) return false;
         try {
@@ -359,15 +299,6 @@ public final class MobMetadataRegistry {
                     && isRoleBuilder(manager.tryGetBuilderInfo(nameToIndex.getInt(name)));
         } catch (Exception ignored) {
             return false;
-        }
-    }
-
-    private static void collectSpawnMobIds(Set<String> ids, Map<String, ? extends NPCSpawn> map) {
-        for (NPCSpawn spawn : map.values()) {
-            if (spawn == null || spawn.getNPCs() == null) continue;
-            for (RoleSpawnParameters npc : spawn.getNPCs()) {
-                addMobId(ids, npc.getId());
-            }
         }
     }
 
@@ -399,13 +330,12 @@ public final class MobMetadataRegistry {
     private static Map<String, List<String>> buildDropListMobIndex() {
         Map<String, List<String>> index = new LinkedHashMap<>();
         for (String mobId : knownMobIds()) {
-            // Boss loot usually sits on a later phase role (Gobliterator Phase 3), so credit the boss entry.
             BossRegistry.BossInfo boss = BossRegistry.forMob(mobId);
-            Set<String> roles = boss != null ? boss.memberMobIds() : Set.of(mobId);
+            Set<String> roles = boss != null ? boss.memberMobIds() : MobCatalog.members(mobId);
             Set<String> dropKeys = new LinkedHashSet<>();
             for (String roleId : roles) {
                 String dropListId = dropListIdForRole(roleId);
-                if (!dropListId.equalsIgnoreCase("Empty")) dropKeys.add(normalizeDropListKey(dropListId));
+                if (dropListId != null && !dropListId.equalsIgnoreCase("Empty")) dropKeys.add(normalizeDropListKey(dropListId));
             }
             for (String dropKey : dropKeys) {
                 index.computeIfAbsent(dropKey, ignored -> new ArrayList<>()).add(mobId);
@@ -426,27 +356,45 @@ public final class MobMetadataRegistry {
         JsonObject roleConfig = loadRoleConfig(builderInfo);
         List<AttributeRow> attributes = new ArrayList<>();
         addFamilyAttributes(attributes, mobId, builderInfo);
+        NpcRoles.RoleInfo role = NpcRoles.get(mobId);
+        if (role.maxHealth() != null) addAttribute(attributes, "Max Health", role.maxHealth());
         addRoleConfigAttributes(attributes, builderInfo, roleConfig);
         addBuilderAttributes(attributes, builder);
         addModelAttributes(attributes, builder);
 
-        String dropListId = resolveDropListId(mobId, builderInfo, builder, roleConfig);
-        addAttribute(attributes, "DropList", TextFormatters.dropSourceName(dropListId));
+        Set<String> members = MobCatalog.members(mobId);
+        String dropListId = dropListForMembers(members);
+        if (dropListId != null) addAttribute(attributes, "DropList", TextFormatters.dropSourceName(dropListId));
 
         List<DropEntry> drops = loadDrops(dropListId);
-        List<VariantEntry> variants = loadVariants(builder, roleConfig);
-        List<SpawnGroup> spawns = loadSpawns(mobId);
+        List<VariantEntry> variants = loadVariants(mobId, builder, builderInfo, roleConfig);
+        List<SpawnGroup> spawns = loadSpawns(members);
 
-        return new MobMetadata(mobId, TextFormatters.mobName(mobId), MobPortraitPath(mobId), dedupeAttributes(attributes), drops, variants, spawns);
+        return new MobMetadata(mobId, TextFormatters.mobName(mobId), dedupeAttributes(attributes), drops, variants, spawns);
+    }
+
+    private static String dropListForMembers(Set<String> members) {
+        String fallback = null;
+        for (String member : members) {
+            String dropListId = dropListIdForRole(member);
+            if (dropListId == null) continue;
+            if (!dropListId.equalsIgnoreCase("Empty")) return dropListId;
+            if (fallback == null) fallback = dropListId;
+        }
+        return fallback;
     }
 
     private static String resolveDropListId(String mobId, BuilderInfo info, Object builder, JsonObject roleConfig) {
+        NpcRoles.RoleInfo role = NpcRoles.get(mobId);
+        if (role.resolved()) {
+            if (role.dropList() != null) return role.dropList();
+            String conventional = "Drop_" + mobId;
+            return MobMetadataRegistry.<ItemDropList>safeMap(ItemDropList.getAssetMap()).containsKey(conventional) ? conventional : null;
+        }
         String configured = firstNonBlank(jsonString(roleConfig, "DropList"),
                 stringValue(readAny(builder, "dropList", "dropListId", "drops", "droplist")));
         if (configured != null && !configured.isEmpty()) return configured;
 
-        // Role files frequently only reference a template. Read that template's authored
-        // DropList directly when the runtime builder exposes it through a ValueHolder.
         String referenced = referencedTemplateId(info);
         if (referenced != null) {
             BuilderInfo referencedInfo = tryGetBuilderInfo(referenced);
@@ -537,14 +485,12 @@ public final class MobMetadataRegistry {
     private static void addMemoryUnlockAttributes(List<AttributeRow> rows, BuilderInfo info, JsonObject roleConfig) {
         if (!Boolean.TRUE.equals(jsonValue(roleConfig, "IsMemory"))) return;
         addAttribute(rows, humanLabel("MemoriesUnlockedBy"), inheritedRoleValue(info, roleConfig, "MemoriesUnlockedBy"));
-        // A kill range of 0 means "server default", which tells the player nothing.
         Object killRange = inheritedRoleValue(info, roleConfig, "MemoriesKillRange");
         if (killRange instanceof Number number && number.doubleValue() > 0) {
             addAttribute(rows, humanLabel("MemoriesKillRange"), killRange);
         }
     }
 
-    /** Variants usually leave these to their template, so walk up the Reference chain. */
     private static Object inheritedRoleValue(BuilderInfo info, JsonObject roleConfig, String key) {
         BuilderInfo cursor = info;
         JsonObject config = roleConfig;
@@ -581,7 +527,7 @@ public final class MobMetadataRegistry {
             String known = findKnownItemId(acc.itemId);
             if (known == null) continue;
             if (shouldHideMobDropItem(known)) continue;
-            drops.add(new DropEntry(known, TextFormatters.itemName(known), quantity(acc.min, acc.max), chance(acc.chance)));
+            drops.add(new DropEntry(known, TextFormatters.itemDisplayName(known), quantity(acc.min, acc.max), chance(acc.chance)));
         }
         drops.sort(Comparator.comparing(DropEntry::displayName, String.CASE_INSENSITIVE_ORDER));
         return drops;
@@ -709,9 +655,9 @@ public final class MobMetadataRegistry {
         return value instanceof Number number && number.intValue() > 0 ? number.intValue() : fallback;
     }
 
-    private static List<VariantEntry> loadVariants(Object builder, JsonObject roleConfig) {
+    private static List<VariantEntry> loadVariants(String mobId, Object builder, BuilderInfo info, JsonObject roleConfig) {
         LinkedHashSet<String> itemIds = new LinkedHashSet<>();
-        collectItems(itemIds, readAny(builder, "weapons", "weapon", "armor", "tools", "hotbarItems", "offHandItems", "inventoryItems", "equipment"));
+        for (String equipment : NpcRoles.get(mobId).equipment()) collectEquipment(itemIds, equipment);
         for (String key : List.of("Weapons", "Weapon", "Armor", "HotbarItems", "OffHandItems", "Tools", "InventoryItems")) {
             collectItems(itemIds, jsonValue(roleConfig, key));
         }
@@ -729,10 +675,23 @@ public final class MobMetadataRegistry {
         List<VariantEntry> variants = new ArrayList<>();
         for (String id : itemIds) {
             String known = findKnownItemId(id);
-            if (known != null) variants.add(new VariantEntry(known, TextFormatters.itemName(known)));
+            if (known != null) variants.add(new VariantEntry(known, TextFormatters.itemDisplayName(known)));
         }
         variants.sort(Comparator.comparing(VariantEntry::displayName, String.CASE_INSENSITIVE_ORDER));
         return variants;
+    }
+
+    private static void collectEquipment(Set<String> itemIds, String equipment) {
+        int separator = equipment.indexOf(':');
+        if (separator < 0 || !equipment.substring(0, separator).equalsIgnoreCase("Droplist")) {
+            collectItems(itemIds, equipment);
+            return;
+        }
+        ItemDropList list = findDropList(equipment.substring(separator + 1));
+        if (list == null || list.getContainer() == null) return;
+        for (ItemDrop drop : list.getContainer().getAllDrops(new ArrayList<>())) {
+            if (drop != null) collectItems(itemIds, drop.getItemId());
+        }
     }
 
     private static void collectItems(Set<String> itemIds, Object value) {
@@ -762,27 +721,23 @@ public final class MobMetadataRegistry {
         }
     }
 
-    private static List<SpawnGroup> loadSpawns(String mobId) {
+    private static List<SpawnGroup> loadSpawns(Set<String> members) {
+        Set<String> targets = normalizedKeys(members);
         List<SpawnEntry> entries = new ArrayList<>();
-        addNpcSpawns(mobId, entries, currentWorldNpcSpawns());
-        addNpcSpawns(mobId, entries, currentBeaconNpcSpawns());
+        addNpcSpawns(targets, entries, currentWorldNpcSpawns());
+        addNpcSpawns(targets, entries, currentBeaconNpcSpawns());
         entries.sort(Comparator.comparing(SpawnEntry::title, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(entry -> String.join(" ", entry.details()), String.CASE_INSENSITIVE_ORDER));
         List<SpawnGroup> groups = new ArrayList<>();
         if (!entries.isEmpty()) groups.add(new SpawnGroup("Spawn & Habitat", entries));
-        List<SpawnEntry> placed = loadMarkerSpawns(mobId);
+        List<SpawnEntry> placed = loadMarkerSpawns(targets);
         if (!placed.isEmpty()) groups.add(new SpawnGroup(PLACED_SPAWNS_TITLE, placed));
         return groups;
     }
 
-    /**
-     * Spawn markers are hand-placed in structures and dungeons. Bosses, camps and dungeon mobs
-     * only spawn this way, so world/beacon spawns alone leave their overview empty.
-     */
     @Nonnull
-    public static List<SpawnEntry> loadMarkerSpawns(String mobId) {
+    private static List<SpawnEntry> loadMarkerSpawns(Set<String> targets) {
         Map<String, Set<String>> detailsByLocation = new LinkedHashMap<>();
-        String target = normalizeKey(mobId);
         for (SpawnMarker marker : MobMetadataRegistry.<SpawnMarker>safeMap(SpawnMarker.getAssetMap()).values()) {
             if (marker == null || marker.getWeightedConfigurations() == null || isIgnoredMarker(marker)) continue;
             List<SpawnMarker.SpawnConfiguration> matching = new ArrayList<>();
@@ -790,14 +745,13 @@ public final class MobMetadataRegistry {
             marker.getWeightedConfigurations().forEach(config -> {
                 if (config == null) return;
                 totalWeight[0] += Math.max(0, config.getWeight());
-                if (normalizeKey(config.getNpc()).equals(target)) matching.add(config);
+                if (targets.contains(normalizeKey(config.getNpc()))) matching.add(config);
             });
             if (matching.isEmpty()) continue;
 
             List<String> details = markerDetails(marker, matching, totalWeight[0]);
             List<String> locations = PrefabDropMetadataRegistry.markerLocations(marker.getId());
             if (locations.isEmpty()) {
-                // A marker without a known structure only tells "respawns after a day", which reads as noise.
                 String instance = markerInstanceLocation(marker);
                 if (instance == null) continue;
                 locations = List.of(instance);
@@ -815,8 +769,7 @@ public final class MobMetadataRegistry {
 
     private static boolean isIgnoredMarker(SpawnMarker marker) {
         String path = markerAssetPath(marker);
-        String id = normalizeKey(marker.getId());
-        return id.contains("test") || id.contains("debug")
+        return hasToken(marker.getId(), "test", "debug")
                 || path.contains("/tests/") || path.contains("/_deprecated/");
     }
 
@@ -837,14 +790,12 @@ public final class MobMetadataRegistry {
         return details;
     }
 
-    /** Markers that only live in instance chunk data are grouped by instance, e.g. Instance/Forgotten_Temple. */
     private static String markerInstanceLocation(SpawnMarker marker) {
         String path = originalMarkerPath(marker);
         int index = path.toLowerCase(Locale.ENGLISH).indexOf("/instance/");
         if (index >= 0) {
             String rest = path.substring(index + "/instance/".length());
             int slash = rest.indexOf('/');
-            // Marker folders can be named after instances that no longer exist (Instance/Dungeon_Goblin).
             if (slash > 0 && PrefabDropMetadataRegistry.isKnownInstance(rest.substring(0, slash))) {
                 return TextFormatters.dropSourceName(rest.substring(0, slash));
             }
@@ -891,12 +842,12 @@ public final class MobMetadataRegistry {
         return safeMap(BeaconNPCSpawn.getAssetMap());
     }
 
-    private static void addNpcSpawns(String mobId, List<SpawnEntry> entries, Map<String, ? extends NPCSpawn> map) {
+    private static void addNpcSpawns(Set<String> targets, List<SpawnEntry> entries, Map<String, ? extends NPCSpawn> map) {
         Map<String, SpawnHabitatAggregate> aggregates = new LinkedHashMap<>();
         for (NPCSpawn spawn : map.values()) {
             if (spawn == null || spawn.getNPCs() == null) continue;
             for (RoleSpawnParameters npc : spawn.getNPCs()) {
-                if (!spawnsMob(mobId, npc.getId())) continue;
+                if (!spawnsMob(targets, npc.getId())) continue;
                 HabitatLabel label = habitatLabelForSpawn(spawn);
                 String spawnId = normalizeId(spawn.getId());
                 boolean portalWorld = portalWorldName(spawn.getEnvironments()) != null;
@@ -904,8 +855,6 @@ public final class MobMetadataRegistry {
                 if (belongsToDeprecatedRole(spawnId)) continue;
                 String elementalCircle = elementalCircleLabel(spawnId);
                 if (isTriggeredBeacon(spawn, spawnId)) {
-                    // Beacons without environments are fired by events (hunt sites, encounters), not by the
-                    // world; their light/height values are relative to the trigger and mean nothing here.
                     HabitatLabel eventLabel = new HabitatLabel("Event Spawn", null, null);
                     aggregates.computeIfAbsent(eventLabel.zone() + "|null|null",
                                     ignored -> new SpawnHabitatAggregate(eventLabel.zone(), null, null))
@@ -956,8 +905,6 @@ public final class MobMetadataRegistry {
             conditions.add("Time: " + formatDayTimeRange(dayTime));
         }
         if (spawn instanceof BeaconNPCSpawn beacon) {
-            // Several beacons often share one habitat (void surge tiers), so merge their weathers into one line.
-            // Beacon height ranges are offsets around the beacon, not world heights, so they are not shown.
             if (beacon.getWeatherIds() != null) {
                 for (String weather : beacon.getWeatherIds()) {
                     if (weather != null && !weather.isEmpty()) aggregate.weathers.add(TextFormatters.dropSourceName(weather));
@@ -1063,19 +1010,12 @@ public final class MobMetadataRegistry {
     }
 
     private static boolean isEventSpawnLabel(String value) {
-        if (value == null) return false;
-        String lower = value.toLowerCase(Locale.ENGLISH);
-        return lower.contains("event") || lower.contains("portal") || lower.contains("test");
+        return hasToken(value, "event", "portal", "test");
     }
 
     private static final java.util.regex.Pattern PORTAL_ENVIRONMENT =
             java.util.regex.Pattern.compile("(?i)^Env_Portals?_([A-Za-z]+?)(?:_(.+))?$");
 
-    /**
-     * Portal worlds (the Guttering Hollows behind a Goblin Breach) have their own environments named
-     * after the portal instance: Env_Portal_Goblin_Cave belongs to instance Portals/Portals_Goblins,
-     * whose PortalType carries the display name.
-     */
     private static String portalWorldName(String[] environments) {
         if (environments == null) return null;
         for (String environment : environments) {
@@ -1088,13 +1028,11 @@ public final class MobMetadataRegistry {
         return null;
     }
 
-    /** The part of a portal world an environment covers, e.g. Env_Portal_Goblin_Cave_Deep -> "Cave_Deep" (formatted later). */
     private static String portalArea(String environment) {
         java.util.regex.Matcher matcher = PORTAL_ENVIRONMENT.matcher(normalizeId(environment));
         return matcher.matches() ? matcher.group(2) : null;
     }
 
-    /** First biome tag of an environment, e.g. Env_Portal_Goblin_Surface is tagged Zone1: [Forests]. */
     private static String environmentBiome(String environment) {
         Map<String, String> biomes = environmentBiomes;
         if (biomes == null) {
@@ -1103,7 +1041,6 @@ public final class MobMetadataRegistry {
                 JsonElement tags = file.json().get("Tags");
                 if (tags == null || !tags.isJsonObject()) continue;
                 for (Map.Entry<String, JsonElement> tag : tags.getAsJsonObject().entrySet()) {
-                    // A "Portals" tag only repeats the portal name.
                     if (tag.getKey().equalsIgnoreCase("Portals") || !tag.getValue().isJsonArray()
                             || tag.getValue().getAsJsonArray().isEmpty()) continue;
                     String biome = jsonPrimitiveString(tag.getValue().getAsJsonArray().get(0));
@@ -1144,9 +1081,7 @@ public final class MobMetadataRegistry {
     }
 
     private static boolean isIgnoredSpawnId(String value) {
-        if (value == null) return false;
-        String lower = value.toLowerCase(Locale.ENGLISH);
-        return lower.contains("portal") || lower.contains("event") || lower.contains("test");
+        return hasToken(value, "event", "portal", "test");
     }
 
     private static String elementalCircleLabel(String value) {
@@ -1217,10 +1152,6 @@ public final class MobMetadataRegistry {
         return flattened;
     }
 
-    /**
-     * Generic and Abstract roles author DropList, Appearance, MemoriesNameOverride, ... at the top
-     * level instead of in Modify (e.g. the Gobliterator boss templates since 0.7.0).
-     */
     private static void copyRoleConfigTopLevel(JsonObject source, JsonObject target) {
         for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
             String key = entry.getKey();
@@ -1371,14 +1302,26 @@ public final class MobMetadataRegistry {
         return Collections.emptyMap();
     }
 
-    /**
-     * World and beacon spawns name exact roles. A mob also spawns as part of another role's herd when
-     * that role lists it in its FlockArray (Cow spawns with Cow_Calf), so babies keep their habitat.
-     */
-    private static boolean spawnsMob(String mobId, String spawnedRole) {
-        String target = normalizeKey(mobId);
-        if (normalizeKey(spawnedRole).equals(target)) return true;
-        return FLOCK_MEMBERS.computeIfAbsent(normalizeKey(spawnedRole), ignored -> flockMembers(spawnedRole)).contains(target);
+    private static boolean spawnsMob(Set<String> targets, String spawnedRole) {
+        if (targets.contains(normalizeKey(spawnedRole))) return true;
+        return !Collections.disjoint(targets,
+                FLOCK_MEMBERS.computeIfAbsent(normalizeKey(spawnedRole), ignored -> flockMembers(spawnedRole)));
+    }
+
+    private static Set<String> normalizedKeys(Set<String> ids) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (String id : ids) keys.add(normalizeKey(id));
+        return keys;
+    }
+
+    private static boolean hasToken(String value, String... tokens) {
+        if (value == null) return false;
+        for (String part : value.split("[^A-Za-z]+")) {
+            for (String token : tokens) {
+                if (part.equalsIgnoreCase(token) || part.equalsIgnoreCase(token + "s")) return true;
+            }
+        }
+        return false;
     }
 
     private static Set<String> flockMembers(String roleId) {
@@ -1412,10 +1355,6 @@ public final class MobMetadataRegistry {
         return null;
     }
 
-    private static void addGroup(List<SpawnGroup> groups, String title, List<SpawnEntry> entries) {
-        if (!entries.isEmpty()) groups.add(new SpawnGroup(title, entries));
-    }
-
     private static void addDetail(List<String> details, String label, Object value) {
         String text = formatValue(value);
         if (text != null && !text.isEmpty() && !"N/A".equalsIgnoreCase(text)) details.add(label + ": " + text);
@@ -1445,12 +1384,6 @@ public final class MobMetadataRegistry {
         return null;
     }
 
-    /**
-     * NPC builders keep their fields in ValueHolder wrappers (IntHolder, AssetHolder, ...) whose
-     * value can only be resolved with an ExecutionContext that is not available here. Without this
-     * guard formatValue() falls back to the class name and the overview shows rows like
-     * "Max Health: Int Holder". The authored value still comes through the role config JSON.
-     */
     private static boolean isUnreadableBuilderValue(Object value) {
         try {
             value.getClass().getMethod("getExpressionString");
@@ -1624,12 +1557,8 @@ public final class MobMetadataRegistry {
         return null;
     }
 
-    private static String MobPortraitPath(String mobId) {
-        return "hytems/ui/Assets/MobPortraits/" + mobId + ".png";
-    }
-
     private static MobMetadata fallback(String mobId) {
-        return new MobMetadata(mobId, TextFormatters.mobName(mobId), MobPortraitPath(mobId),
+        return new MobMetadata(mobId, TextFormatters.mobName(mobId),
                 Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
     }
 
@@ -1647,7 +1576,7 @@ public final class MobMetadataRegistry {
     private record WeightedContainer(ItemDropContainer container, double weight) {
     }
 
-    public record MobMetadata(String mobId, String displayName, String portraitPath, List<AttributeRow> attributes,
+    public record MobMetadata(String mobId, String displayName, List<AttributeRow> attributes,
                               List<DropEntry> drops, List<VariantEntry> variants, List<SpawnGroup> spawnGroups) {
     }
 
@@ -1691,7 +1620,6 @@ public final class MobMetadataRegistry {
         private List<String> detailLines() {
             List<String> details = new ArrayList<>();
             details.addAll(sortedSpecialLabels(this.specialLabels));
-            // Biome and region are already readable; formatting them again doubles the spaces.
             if (this.biome != null && !this.biome.isEmpty()) details.add("Biome: " + this.biome);
             if (this.region != null && !this.region.isEmpty()) details.add("Region: " + this.region);
             if (!this.structures.isEmpty()) {
@@ -1717,5 +1645,4 @@ public final class MobMetadataRegistry {
         java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d+)\\s*$").matcher(value);
         return matcher.find() ? Integer.parseInt(matcher.group(1)) : Integer.MAX_VALUE;
     }
-
 }

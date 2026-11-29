@@ -1,0 +1,8 @@
+PrefabPreviewComponent #MobModel {
+  Anchor: (Full: 0);
+  AllowDragYaw: false;
+  AllowDragPitch: false;
+  AllowZoom: false;
+  AllowPan: false;
+  ShowAnchor: false;
+}

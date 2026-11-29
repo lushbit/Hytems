@@ -14,6 +14,7 @@ import dev.lushbit.hytems.HytemsPlugin;
 import dev.lushbit.hytems.asset.DropSourceParser;
 import dev.lushbit.hytems.asset.RecipeUtils;
 import dev.lushbit.hytems.data.PlayerDataManager;
+import dev.lushbit.hytems.ui.BossText;
 import dev.lushbit.hytems.ui.DropSourceSummaries;
 import dev.lushbit.hytems.ui.HytemsUiTemplates;
 import dev.lushbit.hytems.ui.ItemUiSupport;
@@ -178,7 +179,7 @@ public class PinnedItemsHud extends CustomUIHud {
         try {
             String listSelector = itemSelector + " #DropsList";
             List<DropSourceSummaries.DisplayDropSource> displayableDrops = new ArrayList<>();
-            for (DropSourceSummaries.DisplayDropSource summary : DropSourceSummaries.summarize(dropSources)) {
+            for (DropSourceSummaries.DisplayDropSource summary : DropSourceSummaries.summarize(dropSources, BossText.language(this.playerRef))) {
                 if (DropSourceSummaries.shouldDisplayInMobCarousel(summary)
                         || DropSourceSummaries.shouldDisplayInOtherDrops(summary)) {
                     displayableDrops.add(summary);
@@ -233,6 +234,5 @@ public class PinnedItemsHud extends CustomUIHud {
         cmd.set(badgeSelector + " #BgZone4.Visible", zoneNumber == 4);
         cmd.set(badgeSelector + " #ZoneLabel.Text", label);
     }
-
 }
 

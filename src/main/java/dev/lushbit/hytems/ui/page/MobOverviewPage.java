@@ -27,7 +27,10 @@ import dev.lushbit.hytems.asset.MobMetadataRegistry.SpawnGroup;
 import dev.lushbit.hytems.asset.MobMetadataRegistry.VariantEntry;
 import dev.lushbit.hytems.ui.HytemsUiTemplates;
 import dev.lushbit.hytems.ui.ItemUiSupport;
+import dev.lushbit.hytems.ui.BossText;
+import dev.lushbit.hytems.ui.MobModelPreview;
 import dev.lushbit.hytems.ui.MobPortraitResolver;
+import dev.lushbit.hytems.ui.TextFormatters;
 
 import javax.annotation.Nonnull;
 import java.util.List;
@@ -36,12 +39,12 @@ public class MobOverviewPage extends InteractiveCustomUIPage<MobOverviewPage.Mob
     private static final int ATTRIBUTE_ROW_HEIGHT = 28;
     private static final int ITEM_ROW_HEIGHT = 54;
     private static final int SPAWN_ENTRY_BASE_HEIGHT = 52;
-    private static final int SPAWN_ENTRY_TALL_HEIGHT = 64;
     private static final int SPAWN_GROUP_BASE_HEIGHT = 36;
 
     private final PlayerRef playerRef;
     private final String mobId;
     private final MobBrowserPage.State browserState;
+    private final MobModelPreview.Control modelControl = new MobModelPreview.Control("#MobPortrait");
 
     public MobOverviewPage(@Nonnull PlayerRef playerRef, @Nonnull String mobId) {
         this(playerRef, mobId, null);
@@ -59,11 +62,20 @@ public class MobOverviewPage extends InteractiveCustomUIPage<MobOverviewPage.Mob
                       @Nonnull UIEventBuilder events, @Nonnull Store<EntityStore> store) {
         cmd.append(HytemsUiTemplates.MOB_OVERVIEW);
         render(cmd, events);
+        MobModelPreview.show(cmd, "#MobPortrait", this, this.playerRef, ref, store, this.mobId);
+        this.modelControl.bind(events);
+    }
+
+    @Override
+    public void onDismiss(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store) {
+        MobModelPreview.clear(this.playerRef);
+        super.onDismiss(ref, store);
     }
 
     @Override
     public void handleDataEvent(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store,
                                 @Nonnull MobOverviewData data) {
+        if (this.modelControl.handle(data.action, cmd -> this.sendUpdate(cmd, false))) return;
         if ("close".equals(data.action)) {
             this.close();
             return;
@@ -92,7 +104,7 @@ public class MobOverviewPage extends InteractiveCustomUIPage<MobOverviewPage.Mob
 
     private void render(@Nonnull UICommandBuilder cmd, @Nonnull UIEventBuilder events) {
         MobMetadata metadata = MobMetadataRegistry.lookup(this.mobId);
-        cmd.set("#MobName.Text", metadata.displayName());
+        cmd.set("#MobName.Text", TextFormatters.mobName(this.mobId, BossText.language(this.playerRef)));
         setPortrait(cmd);
         renderAttributes(cmd, metadata.attributes());
         renderDrops(cmd, events, metadata.drops());
@@ -149,11 +161,8 @@ public class MobOverviewPage extends InteractiveCustomUIPage<MobOverviewPage.Mob
     }
 
     private void setPortrait(@Nonnull UICommandBuilder cmd) {
-        String path = MobPortraitResolver.resolvePortraitPath(this.mobId);
-        boolean hasPortrait = path != null && !path.isEmpty();
-        cmd.set("#MobPortrait.Visible", true);
         cmd.set("#PortraitFallback.Visible", false);
-        cmd.set("#MobPortrait.Background", hasPortrait ? path : MobPortraitResolver.FALLBACK_PORTRAIT_PATH);
+        MobPortraitResolver.show(cmd, "#MobPortrait", this.mobId);
     }
 
     private void renderAttributes(@Nonnull UICommandBuilder cmd, @Nonnull List<AttributeRow> rows) {
@@ -219,7 +228,6 @@ public class MobOverviewPage extends InteractiveCustomUIPage<MobOverviewPage.Mob
     private void renderSpawns(@Nonnull UICommandBuilder cmd, @Nonnull List<SpawnGroup> groups) {
         cmd.clear("#SpawnGroups");
         cmd.set("#NoSpawnLabel.Visible", groups.isEmpty());
-        // Habitat entries and titled groups share #SpawnGroups, so index by appended child.
         int childIndex = 0;
         for (SpawnGroup group : groups) {
             if ("Spawn & Habitat".equals(group.title())) {

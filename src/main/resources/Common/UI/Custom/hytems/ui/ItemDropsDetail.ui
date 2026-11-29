@@ -213,6 +213,12 @@ Group #DropDetailContent {
                     Visible: false;
                   }
 
+                  AssetImage #MobDropPortraitIcon {
+                    Anchor: (Width: 72, Height: 72);
+                    FallbackTexturePath: "UI/Custom/hytems/textures/mob_missing.png";
+                    Visible: false;
+                  }
+
                   Label #MobDropPortraitFallback {
                     Text: "No image";
                     Anchor: (Width: 72, Height: 24);

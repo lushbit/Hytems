@@ -37,6 +37,7 @@ import dev.lushbit.hytems.data.BrowserFilterSettings;
 import dev.lushbit.hytems.ui.DropSourceSummaries;
 import dev.lushbit.hytems.ui.HytemsUiTemplates;
 import dev.lushbit.hytems.ui.ItemUiSupport;
+import dev.lushbit.hytems.ui.BossText;
 import dev.lushbit.hytems.ui.MobPortraitResolver;
 import dev.lushbit.hytems.ui.TextFormatters;
 
@@ -263,7 +264,6 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
             }
         }
 
-        // Backwards-compatibility for any old events still being sent by stale clients.
         if (data.showDrops != null && !data.showDrops.isEmpty()) {
             if (selectDetailItem(data.showDrops, true)) {
                 selectInfoTab(InfoTab.DROPS, true);
@@ -847,8 +847,9 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
                 lines.add("Power: " + augmentTags.stream().map(TextFormatters::dropSourceName).collect(java.util.stream.Collectors.joining(", ")));
             }
         }
+        if (!RecipeUtils.hasBench(recipe)) lines.add("No crafting station offers this recipe");
         if (recipe.isKnowledgeRequired()) lines.add("Knowledge required");
-        if (recipe.getRequiredMemoriesLevel() > 0) lines.add("Memories level: " + recipe.getRequiredMemoriesLevel());
+        if (recipe.getRequiredMemoriesLevel() > 1) lines.add("Memories level: " + recipe.getRequiredMemoriesLevel());
         if (recipe.getTimeSeconds() > 0) lines.add("Craft time: " + formatSeconds(recipe.getTimeSeconds()));
 
         int outputQuantity = recipe.getPrimaryOutput() != null ? recipe.getPrimaryOutput().getQuantity() : 1;
@@ -1279,7 +1280,7 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
 
         this.cachedDropItemId = itemId;
         List<String> dropSources = HytemsPlugin.dropListRegistry.getDropSourcesForItem(itemId);
-        this.cachedDropSummaries = DropSourceSummaries.summarize(dropSources);
+        this.cachedDropSummaries = DropSourceSummaries.summarize(dropSources, BossText.language(this.playerRef));
         return this.cachedDropSummaries;
     }
 
@@ -1636,12 +1637,8 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
     }
 
     private void setMobDropPortrait(@Nonnull UICommandBuilder cmd, String mobType) {
-        String portraitPath = MobPortraitResolver.resolvePortraitPath(mobType);
-        boolean hasPortrait = portraitPath != null && !portraitPath.isEmpty();
-
-        cmd.set("#MobDropPortrait.Visible", true);
         cmd.set("#MobDropPortraitFallback.Visible", false);
-        cmd.set("#MobDropPortrait.Background", hasPortrait ? portraitPath : MobPortraitResolver.FALLBACK_PORTRAIT_PATH);
+        MobPortraitResolver.show(cmd, "#MobDropPortrait", mobType);
     }
 
     private boolean handleRecipeAction(@Nonnull String action) {
@@ -1706,8 +1703,6 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
             return null;
         }
 
-        // The item whose block actually defines this bench wins over any name guessing
-        // (e.g. bench "GoblinLab_Workbench" belongs to item "GoblinLab_Tinkering_Bench").
         String definingItemId = benchItemIdsByBenchId().get(benchId.toLowerCase(Locale.ENGLISH));
         if (definingItemId != null) {
             return definingItemId;
@@ -1715,8 +1710,6 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
 
         String strippedBenchId = stripNamespace(benchId);
         String stationCore = stationCoreName(strippedBenchId);
-        // Recipes also spell the bench without a separator (e.g. "ArmorBench", "Cookingbench"),
-        // so try the core with a trailing "Bench" removed as well.
         String stationCoreNoSuffix = stationCore.replaceFirst("(?i)bench$", "");
         List<String> candidates = List.of(
                 canonicalBenchItemId(stationCore),
@@ -1768,7 +1761,6 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
             for (Map.Entry<String, Item> entry : HytemsPlugin.ITEMS.entrySet()) {
                 String itemId = entry.getKey();
                 Item item = entry.getValue();
-                // Generated state variants ("*Bench_..._State_...") share the bench of their base item.
                 if (item == null || itemId.startsWith("*") || !item.hasBlockType() || item.getBlockId() == null) {
                     continue;
                 }
@@ -2249,6 +2241,4 @@ public class HytemsBrowserPage extends InteractiveCustomUIPage<HytemsBrowserPage
         private Boolean showHiddenItems;
     }
 }
-
-
 

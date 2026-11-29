@@ -42,12 +42,30 @@ Group {
         Padding: (Left: 4, Right: 12, Top: 4, Bottom: 4);
 
         Group #PortraitFrame {
-          Anchor: (Height: 176);
+          Anchor: (Height: 236);
           LayoutMode: Center;
 
           Group #BossPortrait {
             Anchor: (Width: 162, Height: 162);
             Background: #000000(0);
+          }
+
+          AssetImage #BossPortraitIcon {
+            Anchor: (Width: 162, Height: 162);
+            FallbackTexturePath: "UI/Custom/hytems/textures/mob_missing.png";
+            Visible: false;
+          }
+
+          Button #BossPortraitHover {
+            Anchor: (Width: 260, Height: 230);
+            Background: #000000(0);
+            Padding: (Full: 0);
+            Style: ButtonStyle(
+              Default: (Background: #000000(0)),
+              Hovered: (Background: #000000(0)),
+              Pressed: (Background: #000000(0))
+            );
+            Visible: false;
           }
         }
 

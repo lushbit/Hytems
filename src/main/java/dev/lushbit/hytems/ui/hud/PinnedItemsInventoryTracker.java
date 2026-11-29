@@ -11,6 +11,7 @@ import com.hypixel.hytale.server.core.asset.type.item.config.Item;
 import com.hypixel.hytale.protocol.ItemResourceType;
 import com.hypixel.hytale.server.core.event.events.ecs.InventoryChangeEvent;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
+import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import dev.lushbit.hytems.HytemsPlugin;
 
@@ -66,10 +67,13 @@ public class PinnedItemsInventoryTracker {
         UUID playerId = playerRef.getUuid();
         if (!pendingRefreshes.add(playerId)) return;
         try {
-            store.getExternalData().getWorld().scheduleAfter(() -> {
+            World world = store.getExternalData().getWorld();
+            HytemsPlugin.get().getTaskRegistry().schedule(() -> {
                 pendingRefreshes.remove(playerId);
-                if (!ref.isValid() || HytemsPlugin.playerDataManager.getPinnedCount(playerRef) == 0) return;
-                refreshIfChanged(playerRef, store, ref);
+                world.execute(() -> {
+                    if (!ref.isValid() || HytemsPlugin.playerDataManager.getPinnedCount(playerRef) == 0) return;
+                    refreshIfChanged(playerRef, store, ref);
+                });
             }, delayMs, TimeUnit.MILLISECONDS);
         } catch (RuntimeException e) {
             pendingRefreshes.remove(playerId);

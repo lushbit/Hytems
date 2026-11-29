@@ -24,6 +24,7 @@ public class PlayerDataManager {
     private static final int MAX_SEARCH_HISTORY_ITEMS = 12;
     private static final long SAVE_DELAY_MS = 3000L;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Map<String, String> RENAMED_ITEMS = Map.of("Tool_Spyglass", "Tool_Spyglass_Scrap");
     private static final PlayerData DELETE_FILE = new PlayerData();
     private final Map<UUID, PlayerData> pendingWrites = new ConcurrentHashMap<>();
     private ScheduledExecutorService writer;
@@ -89,8 +90,26 @@ public class PlayerDataManager {
         }
     }
 
+    private static String currentItemId(String itemId) {
+        return itemId == null ? null : RENAMED_ITEMS.getOrDefault(itemId, itemId);
+    }
+
+    private static void migrateRenamedItems(PlayerData data) {
+        if (data.pinnedItems != null) data.pinnedItems.replaceAll(PlayerDataManager::currentItemId);
+        if (data.favoriteItems != null) data.favoriteItems.replaceAll(PlayerDataManager::currentItemId);
+        if (data.searchHistoryItems != null) data.searchHistoryItems.replaceAll(PlayerDataManager::currentItemId);
+        data.lastViewedItem = currentItemId(data.lastViewedItem);
+        if (data.pinnedRecipeIndexes != null) {
+            RENAMED_ITEMS.forEach((oldId, newId) -> {
+                Integer index = data.pinnedRecipeIndexes.remove(oldId);
+                if (index != null) data.pinnedRecipeIndexes.putIfAbsent(newId, index);
+            });
+        }
+    }
+
     private void applyLoadedData(UUID uuid, PlayerData data) {
         if (data != null) {
+            migrateRenamedItems(data);
             if (data.pinnedItems != null && !data.pinnedItems.isEmpty()) {
                 playerPinnedItems.put(uuid, new LinkedHashSet<>(data.pinnedItems));
             }
@@ -146,7 +165,7 @@ public class PlayerDataManager {
 
     private void queueSave(UUID uuid, boolean immediate) {
         if (dataDirectory == null) return;
-        if (!loadedPlayers.contains(uuid)) return; // CRITICAL: Don't save if not loaded
+        if (!loadedPlayers.contains(uuid)) return;
 
         boolean alreadyQueued = pendingWrites.put(uuid, snapshot(uuid)) != null;
         ScheduledExecutorService executor = writer;
@@ -278,14 +297,6 @@ public class PlayerDataManager {
         return getItems(playerRef, playerPinnedItems);
     }
     
-    public void setPinnedItems(PlayerRef playerRef, Collection<String> items) {
-        setItems(playerRef, items, playerPinnedItems);
-        Map<String, Integer> recipeIndexes = playerPinnedRecipeIndexes.get(playerRef.getUuid());
-        if (recipeIndexes != null) {
-            recipeIndexes.keySet().retainAll(items);
-        }
-        saveData(playerRef);
-    }
 
     public boolean toggleFavorite(PlayerRef playerRef, String itemId) {
         boolean result = toggleItem(playerRef, itemId, playerFavoriteItems, MAX_FAVORITE_ITEMS);
@@ -293,17 +304,8 @@ public class PlayerDataManager {
         return result;
     }
 
-    public boolean isFavorite(PlayerRef playerRef, String itemId) {
-        LinkedHashSet<String> favoriteItems = playerFavoriteItems.get(playerRef.getUuid());
-        return favoriteItems != null && favoriteItems.contains(itemId);
-    }
-
     public List<String> getFavoriteItems(PlayerRef playerRef) {
         return getItems(playerRef, playerFavoriteItems);
-    }
-
-    public void setFavoriteItems(PlayerRef playerRef, Collection<String> items) {
-        setItems(playerRef, items, playerFavoriteItems);
     }
 
     public List<String> getSearchHistoryItems(PlayerRef playerRef) {
@@ -377,9 +379,6 @@ public class PlayerDataManager {
         return pinnedItems != null ? pinnedItems.size() : 0;
     }
     
-    public boolean canPin(PlayerRef playerRef) {
-        return getPinnedCount(playerRef) < MAX_PINNED_ITEMS;
-    }
     
     public boolean removePin(PlayerRef playerRef, String itemId) {
         UUID uuid = playerRef.getUuid();
@@ -425,13 +424,6 @@ public class PlayerDataManager {
     private List<String> getItems(PlayerRef playerRef, Map<UUID, LinkedHashSet<String>> itemMap) {
         LinkedHashSet<String> items = itemMap.get(playerRef.getUuid());
         return items != null ? new ArrayList<>(items) : new ArrayList<>();
-    }
-
-    private void setItems(PlayerRef playerRef, Collection<String> items, Map<UUID, LinkedHashSet<String>> itemMap) {
-        UUID uuid = playerRef.getUuid();
-        loadedPlayers.add(uuid);
-        itemMap.put(uuid, new LinkedHashSet<>(items));
-        saveData(playerRef);
     }
 
     private boolean movePin(PlayerRef playerRef, String itemId, int offset) {

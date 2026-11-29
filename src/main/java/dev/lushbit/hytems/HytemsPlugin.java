@@ -13,6 +13,7 @@ import com.hypixel.hytale.server.core.asset.type.item.config.CraftingRecipe;
 import com.hypixel.hytale.server.core.asset.type.item.config.Item;
 import com.hypixel.hytale.server.core.asset.type.item.config.ItemDropList;
 import com.hypixel.hytale.server.core.asset.type.item.config.ItemQuality;
+import com.hypixel.hytale.server.core.asset.type.model.config.ModelAsset;
 import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.event.events.player.PlayerConnectEvent;
 import com.hypixel.hytale.server.core.event.events.player.PlayerDisconnectEvent;
@@ -30,11 +31,13 @@ import dev.lushbit.hytems.asset.BossRegistry;
 import dev.lushbit.hytems.asset.DropListRegistry;
 import dev.lushbit.hytems.asset.ItemSearchService;
 import dev.lushbit.hytems.asset.MobMetadataRegistry;
+import dev.lushbit.hytems.asset.NpcRoles;
 import dev.lushbit.hytems.asset.PrefabDropMetadataRegistry;
 import dev.lushbit.hytems.asset.RecipeManager;
 import dev.lushbit.hytems.command.HytemsCommand;
 import dev.lushbit.hytems.data.PlayerDataManager;
 import dev.lushbit.hytems.ui.ItemUiSupport;
+import dev.lushbit.hytems.ui.MobModelPreview;
 import dev.lushbit.hytems.ui.hud.PinnedItemsHudManager;
 import dev.lushbit.hytems.ui.hud.PinnedItemsInventoryTracker;
 import dev.lushbit.hytems.ui.interaction.HytemsLexiconOpenInteraction;
@@ -53,8 +56,15 @@ public class HytemsPlugin extends JavaPlugin {
     public static final PlayerDataManager playerDataManager = new PlayerDataManager();
     public static final PinnedItemsHudManager pinnedItemsHudManager = new PinnedItemsHudManager();
 
+    private static HytemsPlugin instance;
+
     public HytemsPlugin(@Nonnull JavaPluginInit init) {
         super(init);
+        instance = this;
+    }
+
+    public static HytemsPlugin get() {
+        return instance;
     }
 
     @Override
@@ -76,6 +86,7 @@ public class HytemsPlugin extends JavaPlugin {
         this.getEventRegistry().register(LoadedAssetsEvent.class, ItemDropList.class, this::onDropListAssetLoad);
         this.getEventRegistry().register(LoadedAssetsEvent.class, WorldNPCSpawn.class, this::onWorldNpcSpawnAssetLoad);
         this.getEventRegistry().register(LoadedAssetsEvent.class, BeaconNPCSpawn.class, this::onBeaconNpcSpawnAssetLoad);
+        this.getEventRegistry().register(LoadedAssetsEvent.class, ModelAsset.class, this::onModelAssetLoad);
         this.getEventRegistry().registerGlobal(AllNPCsLoadedEvent.class, event -> {
             MobMetadataRegistry.markNpcDataDirty();
             this.getLogger().at(Level.INFO).log("Discovered %d mobs and linked %d NPC drop lists for Hytems",
@@ -132,6 +143,7 @@ public class HytemsPlugin extends JavaPlugin {
     @Override
     protected void shutdown() {
         playerDataManager.saveAll();
+        MobMetadataRegistry.shutdown();
         super.shutdown();
     }
 
@@ -169,6 +181,11 @@ public class HytemsPlugin extends JavaPlugin {
         this.getLogger().at(Level.INFO).log("Loaded %d item qualities for Hytems browser", QUALITIES.size());
     }
 
+    private void onModelAssetLoad(LoadedAssetsEvent<String, ModelAsset, DefaultAssetMap<String, ModelAsset>> event) {
+        NpcRoles.invalidate();
+        MobModelPreview.invalidate();
+    }
+
     private void onWorldNpcSpawnAssetLoad(LoadedAssetsEvent<String, WorldNPCSpawn, IndexedLookupTableAssetMap<String, WorldNPCSpawn>> event) {
         MobMetadataRegistry.reloadWorldNpcSpawns(event.getAssetMap().getAssetMap());
         this.getLogger().at(Level.INFO).log("Loaded %d world NPC spawns for Hytems mob overview", event.getAssetMap().getAssetMap().size());
@@ -178,5 +195,4 @@ public class HytemsPlugin extends JavaPlugin {
         MobMetadataRegistry.reloadBeaconNpcSpawns(event.getAssetMap().getAssetMap());
         this.getLogger().at(Level.INFO).log("Loaded %d beacon NPC spawns for Hytems mob overview", event.getAssetMap().getAssetMap().size());
     }
-
 }

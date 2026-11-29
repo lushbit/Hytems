@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.lushbit.hytems.HytemsPlugin;
 import dev.lushbit.hytems.ui.TextFormatters;
 
 import javax.annotation.Nonnull;
@@ -53,7 +52,18 @@ public final class PrefabDropMetadataRegistry {
         return metadata != null ? metadata : EMPTY;
     }
 
-    /** Structures and instances a spawn marker is placed in, e.g. "Scarak Hives" or "The Deepworks". */
+    public static String containerNameForSource(String source) {
+        ensureLoadedAsync();
+        String token = "_" + source.toLowerCase(Locale.ENGLISH) + "_";
+        Map<String, Integer> counts = new java.util.TreeMap<>();
+        cachedMetadata.forEach((dropId, metadata) -> {
+            if (metadata.hasContainerDisplayName() && dropId.contains(token)) {
+                counts.merge(metadata.containerDisplayName(), 1, Integer::sum);
+            }
+        });
+        return counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
+    }
+
     @Nonnull
     public static List<String> markerLocations(String markerId) {
         ensureLoadedAsync();
@@ -61,13 +71,8 @@ public final class PrefabDropMetadataRegistry {
         return markerLocations.getOrDefault(markerId.toLowerCase(Locale.ENGLISH), Collections.emptyList());
     }
 
-    /** Whether an instance (dungeon world) with this folder name exists, e.g. "Forgotten_Temple". */
     public static boolean isKnownInstance(String folderName) {
         return folderName != null && instanceNames.contains(folderName.toLowerCase(Locale.ENGLISH));
-    }
-
-    public static void startAsyncPreload() {
-        ensureLoadedAsync();
     }
 
     public static synchronized void invalidate() {
@@ -76,11 +81,6 @@ public final class PrefabDropMetadataRegistry {
         loaded = false;
         loading = false;
         generation++;
-    }
-
-    public static synchronized void invalidateAndReload() {
-        invalidate();
-        ensureLoadedAsync();
     }
 
     private static void ensureLoadedAsync() {
@@ -98,8 +98,8 @@ public final class PrefabDropMetadataRegistry {
                     if (loadGeneration == generation) {
                         cachedMetadata = metadata;
                         markerLocations = sortedLocations(markers);
-                        // Mob overviews cached before the scan finished have no marker locations yet.
                         MobMetadataRegistry.markNpcDataDirty();
+                        MobCatalog.ids();
                     }
                 } catch (Exception e) {
                     System.err.println("[Hytems] Failed to load prefab drop metadata: " + e.getMessage());
@@ -148,7 +148,7 @@ public final class PrefabDropMetadataRegistry {
     }
 
     private static void loadSpawnerMappings(Path serverRoot, Map<String, String> containerByDropId) {
-        Path spawnersDir = serverRoot.resolve("Item").resolve("Block").resolve("Spawners").resolve("New");
+        Path spawnersDir = serverRoot.resolve("Item").resolve("Block").resolve("Spawners");
         if (!Files.isDirectory(spawnersDir)) {
             return;
         }
@@ -238,7 +238,6 @@ public final class PrefabDropMetadataRegistry {
         }
     }
 
-    /** Instances (dungeons like The Deepworks) trigger their markers from trigger volumes. */
     private static void loadInstanceMarkerMappings(Path serverRoot, Map<String, Set<String>> markers) {
         Path instancesDir = serverRoot.resolve("Instances");
         if (!Files.isDirectory(instancesDir)) return;
@@ -277,7 +276,6 @@ public final class PrefabDropMetadataRegistry {
         return Collections.unmodifiableMap(sorted);
     }
 
-    /** Readable name for the structure a prefab belongs to, e.g. Prefabs/Npc/Scarak/Scarak_Hives/... -> "Scarak Hives". */
     static String markerLocationFromPrefabPath(String path) {
         String[] parts = path.replace('\\', '/').split("/");
         int start = 0;
@@ -322,6 +320,9 @@ public final class PrefabDropMetadataRegistry {
                 return first.equalsIgnoreCase("Kweebec") ? "Kweebec Village" : faction + " Camp";
             }
             case "orbis":
+                if (first.equalsIgnoreCase("NPC") && second != null) {
+                    return orbisLocation(second, start + 4 < parts.length - 1 ? parts[start + 4] : null);
+                }
                 return orbisLocation(first, second);
             case "spawn":
                 return "Starting Area";
@@ -334,7 +335,6 @@ public final class PrefabDropMetadataRegistry {
         }
     }
 
-    /** Update 7 Orbis content, e.g. Orbis/Goblins/Encounter_Surface_Objective_Outpost_Void -> "Goblin Outpost (Void)". */
     private static String orbisLocation(String group, String folder) {
         if (folder == null) return TextFormatters.dropSourceName(group);
         String lower = folder.toLowerCase(Locale.ENGLISH);
@@ -363,23 +363,7 @@ public final class PrefabDropMetadataRegistry {
     }
 
     private static String translatedItemName(String itemId) {
-        if (itemId == null || itemId.isEmpty()) {
-            return null;
-        }
-
-        if (HytemsPlugin.ITEMS != null) {
-            String exact = itemId;
-            if (HytemsPlugin.ITEMS.containsKey(exact)) {
-                return TextFormatters.itemName(exact);
-            }
-
-            String namespaced = itemId.contains(":") ? itemId : "Hytale:" + itemId;
-            if (HytemsPlugin.ITEMS.containsKey(namespaced)) {
-                return TextFormatters.itemName(namespaced);
-            }
-        }
-
-        return TextFormatters.itemName(itemId);
+        return itemId == null || itemId.isEmpty() ? null : TextFormatters.itemDisplayName(itemId);
     }
 
     private static String structureLabelFromPrefabPath(String path) {

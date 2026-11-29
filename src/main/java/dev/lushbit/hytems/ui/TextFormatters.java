@@ -1,23 +1,15 @@
 package dev.lushbit.hytems.ui;
 
+import com.hypixel.hytale.server.core.asset.type.item.config.Item;
+import com.hypixel.hytale.server.core.modules.i18n.I18nModule;
+import dev.lushbit.hytems.HytemsPlugin;
 import dev.lushbit.hytems.asset.BossRegistry;
+import dev.lushbit.hytems.asset.MobCatalog;
+import dev.lushbit.hytems.asset.PrefabDropMetadataRegistry;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class TextFormatters {
-    private static final Map<String, String> SPECIAL_CROP_NAMES = createSpecialCropNames();
-    private static final Map<String, String> PREFAB_SOURCE_NAMES = createPrefabSourceNames();
-
     private TextFormatters() {
     }
 
@@ -44,20 +36,42 @@ public final class TextFormatters {
     }
 
     public static String mobName(String mobType) {
-        if (mobType == null) return "Unknown";
-        BossRegistry.BossInfo boss = BossRegistry.forMob(mobType);
-        if (boss != null && boss.representativeMobId().equalsIgnoreCase(mobType)) return BossText.defaultName(boss);
-        return humanize(trimGeneratedSuffix(mobType));
+        return mobName(mobType, I18nModule.DEFAULT_LANGUAGE);
     }
 
-    public static String cropName(String cropType) {
-        return cropSourceName(cropType, null);
+    public static String mobName(String mobType, String language) {
+        if (mobType == null) return "Unknown";
+        BossRegistry.BossInfo boss = BossRegistry.forMob(mobType);
+        if (boss != null && boss.representativeMobId().equalsIgnoreCase(mobType)) return BossText.name(language, boss);
+        String name = MobCatalog.displayName(mobType, language);
+        return name != null ? name : humanize(trimGeneratedSuffix(mobType));
+    }
+
+    public static String itemDisplayName(String itemId) {
+        String name = translatedItemName(itemId);
+        return name != null ? name : itemName(itemId);
+    }
+
+    private static String translatedItemName(String itemId) {
+        Item item = itemId == null || HytemsPlugin.ITEMS == null ? null : HytemsPlugin.ITEMS.get(itemId);
+        return item == null ? null : message(item.getTranslationKey());
+    }
+
+    private static String message(String key) {
+        try {
+            String name = key == null || key.isEmpty() ? null : I18nModule.get().getMessage(I18nModule.DEFAULT_LANGUAGE, key);
+            return name == null || name.isBlank() || name.equals(key) ? null : name;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     public static String cropSourceName(String cropType, String cropVariant) {
         if (cropType == null) return "Unknown Crop";
         String normalizedType = trimGeneratedSuffix(stripNamespace(cropType));
-        String base = SPECIAL_CROP_NAMES.getOrDefault(normalizedType.toLowerCase(Locale.ENGLISH), humanize(normalizedType));
+        String base = message("server.items.Plant_Crop_" + normalizedType + ".name");
+        if (base == null) base = message("server.items.Plant_Crop_" + normalizedType + "_Block.name");
+        if (base == null) base = humanize(normalizedType);
         if (cropVariant == null || cropVariant.isEmpty()) {
             return base;
         }
@@ -71,9 +85,10 @@ public final class TextFormatters {
         if (value.toLowerCase(Locale.ENGLISH).startsWith("portals_")) {
             return humanize(value.substring("Portals_".length())) + " Portal";
         }
-        String mappedName = PREFAB_SOURCE_NAMES.get(value.toLowerCase(Locale.ENGLISH));
-        if (mappedName != null) {
-            return mappedName;
+        String container = PrefabDropMetadataRegistry.containerNameForSource(value);
+        if (container != null) {
+            String compact = compactStructureLootName(container);
+            return "Structure Loot".equalsIgnoreCase(compact) ? compact : compact + " Loot";
         }
         return humanize(value) + " Chest";
     }
@@ -207,40 +222,6 @@ public final class TextFormatters {
         return humanize(name);
     }
 
-    public static String zoneName(String zone) {
-        if (zone == null || zone.equalsIgnoreCase("Unknown")) return "Unknown Zone";
-
-        Matcher matcher = Pattern.compile("(?i)zone(\\d+)").matcher(zone);
-        return matcher.find() ? "Zone " + matcher.group(1) : zone;
-    }
-
-    public static String tierRange(List<Integer> tiers) {
-        if (tiers == null || tiers.isEmpty()) return "";
-
-        Set<Integer> uniqueTiers = new TreeSet<>();
-        for (Integer tier : tiers) {
-            if (tier != null) {
-                uniqueTiers.add(tier);
-            }
-        }
-        List<Integer> sorted = new ArrayList<>(uniqueTiers);
-        if (sorted.isEmpty()) return "";
-        if (sorted.size() == 1) {
-            return "Tier " + sorted.get(0);
-        }
-        return "Tier " + sorted.get(0) + "-" + sorted.get(sorted.size() - 1);
-    }
-
-    public static String stageInfo(List<String> stages) {
-        if (stages == null || stages.isEmpty()) return "";
-
-        Set<String> uniqueStages = new LinkedHashSet<>(stages);
-        if (uniqueStages.size() == 1) {
-            return "Stage " + stages.get(0);
-        }
-        return "Stages: " + String.join(", ", uniqueStages);
-    }
-
     private static String stripNamespace(String value) {
         return value.contains(":") ? value.substring(value.indexOf(":") + 1) : value;
     }
@@ -313,47 +294,5 @@ public final class TextFormatters {
         }
 
         return result.toString().trim();
-    }
-
-    private static Map<String, String> createSpecialCropNames() {
-        Map<String, String> names = new HashMap<>();
-        names.put("apple", "Apple");
-        names.put("aubergine", "Aubergine");
-        names.put("berry", "Berry Bush");
-        names.put("carrot", "Carrot");
-        names.put("cauliflower", "Cauliflower");
-        names.put("chilli", "Chilli");
-        names.put("corn", "Corn");
-        names.put("cotton", "Cotton");
-        names.put("mana1", "Azure Fern");
-        names.put("mana2", "Azurecap Mushroom");
-        names.put("mana3", "Azure Kelp");
-        names.put("health1", "Blood Rose");
-        names.put("health2", "Bloodcap Mushroom");
-        names.put("health3", "Blood Leaf");
-        names.put("lettuce", "Lettuce");
-        names.put("onion", "Onion");
-        names.put("potato", "Potato");
-        names.put("pumpkin", "Pumpkin");
-        names.put("rice", "Rice");
-        names.put("stamina1", "Storm Thistle");
-        names.put("stamina2", "Stormcap Mushroom");
-        names.put("stamina3", "Storm Rush");
-        names.put("tomato", "Tomato");
-        names.put("turnip", "Turnip");
-        names.put("wheat", "Wheat");
-        return Collections.unmodifiableMap(names);
-    }
-
-    private static Map<String, String> createPrefabSourceNames() {
-        Map<String, String> names = new HashMap<>();
-        names.put("encounters", "Wooden Chest");
-        names.put("undead", "Small Ancient Chest");
-        names.put("goblin", "Goblin Chest");
-        names.put("kweebec", "Small Kweebec Chest");
-        names.put("feran", "Small Feran Chest");
-        names.put("outlander", "Small Lost Civilization Chest");
-        names.put("trork", "Small Lumberjack Chest");
-        return Collections.unmodifiableMap(names);
     }
 }

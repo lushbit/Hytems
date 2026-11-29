@@ -6,14 +6,6 @@ import dev.lushbit.hytems.asset.BossRegistry.BossAttack;
 import dev.lushbit.hytems.asset.BossRegistry.BossInfo;
 import dev.lushbit.hytems.asset.BossRegistry.BossPhase;
 
-/**
- * Boss page wording. Everything has a generated fallback from the game files; entries under
- * {@code hytems.boss.<BossKey>.*} in server.lang replace it where the generated text reads poorly:
- * {@code name}, {@code description}, {@code location},
- * {@code phase.<State>.name}, {@code phase.<State>.desc},
- * {@code attack.<AttackKey>.name}, {@code attack.<AttackKey>.desc},
- * and {@code hytems.reward.<RewardId>} for encounter rewards.
- */
 public final class BossText {
     private BossText() {
     }
@@ -27,11 +19,6 @@ public final class BossText {
         }
         String roleName = message(language, "npcRoles." + boss.representativeMobId() + ".name");
         return roleName != null ? roleName : TextFormatters.humanize(boss.key());
-    }
-
-    /** English name for places without a player context, like sorting the mob browser. */
-    public static String defaultName(BossInfo boss) {
-        return name(I18nModule.DEFAULT_LANGUAGE, boss);
     }
 
     public static String description(PlayerRef player, BossInfo boss) {

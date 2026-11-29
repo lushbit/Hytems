@@ -3,6 +3,8 @@ package dev.lushbit.hytems.asset;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.hypixel.hytale.assetstore.AssetMap;
+import com.hypixel.hytale.assetstore.AssetPack;
+import com.hypixel.hytale.server.core.asset.AssetModule;
 import com.hypixel.hytale.server.core.asset.type.item.config.ItemDropList;
 
 import java.io.IOException;
@@ -17,18 +19,23 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/**
- * Locates the {@code Server} folder of every loaded asset pack (base game, other mods), both for
- * the dedicated server and singleplayer, where packs may live inside zip file systems.
- */
 public final class ServerAssetRoots {
     private ServerAssetRoots() {
     }
 
     public static Set<Path> serverRoots() {
+        Set<Path> roots = new LinkedHashSet<>();
+        try {
+            for (AssetPack pack : AssetModule.get().getAssetPacks()) {
+                Path server = pack.getRoot() == null ? null : pack.getRoot().resolve("Server");
+                if (server != null && Files.isDirectory(server)) roots.add(server.normalize());
+            }
+        } catch (Exception | LinkageError ignored) {
+        }
+        if (!roots.isEmpty()) return roots;
+
         AssetMap<String, ItemDropList> dropMap = ItemDropList.getAssetMap();
         if (dropMap == null || dropMap.getAssetMap() == null) return Collections.emptySet();
-        Set<Path> roots = new LinkedHashSet<>();
         for (String dropId : dropMap.getAssetMap().keySet()) {
             if (dropId == null) continue;
             Path root = findServerRoot(dropMap.getPath(dropId));
@@ -45,7 +52,6 @@ public final class ServerAssetRoots {
         return null;
     }
 
-    /** All JSON documents below {@code Server/<relativeDir>} of every pack, keyed by file name without extension. */
     public static Map<String, JsonFile> loadJsonFiles(String relativeDir) {
         Map<String, JsonFile> files = new LinkedHashMap<>();
         for (Path root : serverRoots()) {
@@ -77,7 +83,6 @@ public final class ServerAssetRoots {
         }
     }
 
-    /** @param relativePath path below the pack's Server folder, with forward slashes */
     public record JsonFile(String name, String relativePath, JsonObject json) {
     }
 }

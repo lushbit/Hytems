@@ -21,6 +21,7 @@ public final class HytemsUiTemplates {
     public static final String PINS_MANAGEMENT = "hytems/ui/PinsManagement.ui";
     public static final String PINS_MANAGEMENT_CARD = "hytems/ui/PinsManagementCard.ui";
     public static final String MOB_OVERVIEW = "hytems/ui/MobOverview.ui";
+    public static final String MOB_MODEL = "hytems/ui/MobModel.ui";
     public static final String MOB_BROWSER = "hytems/ui/MobBrowser.ui";
     public static final String MOB_GRID = "hytems/ui/MobGrid.ui";
     public static final String MOB_CARD = "hytems/ui/MobCard.ui";

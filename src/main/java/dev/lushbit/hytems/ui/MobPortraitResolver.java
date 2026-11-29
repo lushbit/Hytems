@@ -1,60 +1,57 @@
 package dev.lushbit.hytems.ui;
 
+import com.hypixel.hytale.server.core.asset.common.CommonAssetRegistry;
+import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder;
+import dev.lushbit.hytems.asset.MobCatalog;
 import dev.lushbit.hytems.asset.MobMetadataRegistry;
+import dev.lushbit.hytems.asset.NpcRoles;
 
-import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 public final class MobPortraitResolver {
-    private static final String BASE_PATH = "hytems/ui/Assets/MobPortraits/";
-    public static final String FALLBACK_PORTRAIT_PATH = BASE_PATH + "Construction_Sign.png";
-    private static final String RESOURCE_BASE_PATH = "Common/UI/Custom/" + BASE_PATH;
-    private static final Path DEV_RESOURCE_BASE_PATH = Path.of("src/main/resources/Common/UI/Custom").resolve(BASE_PATH);
+    private static final String FALLBACK_PORTRAIT_PATH = "hytems/textures/mob_missing.png";
+    private static final String ICON_BASE_PATH = "Icons/ModelsGenerated/";
     private static final Map<String, String> PORTRAIT_ALIASES = Map.of(
             "Spectre_Void", "Void_Spectre",
             "Spawn_Void", "Void_Spawn_Entombed"
     );
-    // Encounter/instance copies of a mob (Coffer_Goblin_Miner, Cinematic_Dragon_Void, ...).
     private static final String INSTANCE_PREFIX = "(?i)^(Cinematic|Coffer|Dungeon|Temple|Tamed)_";
 
     private MobPortraitResolver() {
     }
 
-    public static String resolvePortraitPath(String mobType) {
-        if (mobType == null || mobType.isEmpty()) {
-            return null;
+    public static void show(UICommandBuilder cmd, String selector, String mobType) {
+        String icon = iconPath(mobType);
+        cmd.set(selector + "Icon.Visible", icon != null);
+        cmd.set(selector + ".Visible", icon == null);
+        if (icon != null) {
+            cmd.set(selector + "Icon.AssetPath", icon);
+        } else {
+            cmd.set(selector + ".Background", FALLBACK_PORTRAIT_PATH);
         }
+    }
+
+    public static String iconPath(String mobType) {
+        if (mobType == null || mobType.isEmpty()) return null;
+        for (String member : MobCatalog.members(mobType)) {
+            String icon = NpcRoles.get(member).iconPath();
+            if (icon != null) return icon;
+        }
+        if (NpcRoles.builderInfo(mobType) != null && !NpcRoles.isBaseGame(mobType)) return null;
 
         String stripped = stripNamespace(mobType);
-        String path = firstExistingPortrait(directCandidates(mobType, stripped));
-        // Role hints read role files, so only consult them when the id itself has no portrait.
-        return path != null ? path : firstExistingPortrait(fallbackCandidates(stripped));
+        String icon = firstExistingIcon(directCandidates(mobType, stripped));
+        return icon != null ? icon : firstExistingIcon(fallbackCandidates(stripped));
     }
 
-    private static String firstExistingPortrait(List<String> candidates) {
+    private static String firstExistingIcon(List<String> candidates) {
         for (String candidate : candidates) {
-            String path = BASE_PATH + candidate + ".png";
-            if (portraitExists(path)) {
-                return path;
-            }
+            String path = ICON_BASE_PATH + candidate + ".png";
+            if (CommonAssetRegistry.hasCommonAsset(path)) return path;
         }
         return null;
-    }
-
-    private static boolean portraitExists(String uiPath) {
-        String resourcePath = RESOURCE_BASE_PATH + uiPath.substring(BASE_PATH.length());
-        ClassLoader loader = MobPortraitResolver.class.getClassLoader();
-        URL resource = loader == null ? ClassLoader.getSystemResource(resourcePath) : loader.getResource(resourcePath);
-        if (resource != null) {
-            return true;
-        }
-
-        Path devPath = DEV_RESOURCE_BASE_PATH.resolve(uiPath.substring(BASE_PATH.length()));
-        return Files.isRegularFile(devPath);
     }
 
     private static List<String> directCandidates(String mobType, String stripped) {

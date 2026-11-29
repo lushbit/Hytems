@@ -31,6 +31,7 @@ import dev.lushbit.hytems.asset.MobMetadataRegistry.SpawnGroup;
 import dev.lushbit.hytems.ui.BossText;
 import dev.lushbit.hytems.ui.HytemsUiTemplates;
 import dev.lushbit.hytems.ui.ItemUiSupport;
+import dev.lushbit.hytems.ui.MobModelPreview;
 import dev.lushbit.hytems.ui.MobPortraitResolver;
 
 import javax.annotation.Nonnull;
@@ -41,14 +42,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Phase-by-phase overview of a boss fight, opened from the mob browser or a boss drop source. */
 public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.BossOverviewData> {
     private static final int ITEM_ROW_HEIGHT = 54;
     private static final int ATTACK_ROW_HEIGHT = 22;
     private static final int INFO_ROW_HEIGHT = 28;
     private static final int SPAWN_ENTRY_BASE_HEIGHT = 52;
     private static final int SPAWN_GROUP_BASE_HEIGHT = 36;
-    // Rough characters per line for wrapped labels in the right panel and the left description.
     private static final int PHASE_TEXT_CHARS_PER_LINE = 112;
     private static final int ATTACK_TEXT_CHARS_PER_LINE = 92;
     private static final int DESCRIPTION_CHARS_PER_LINE = 40;
@@ -59,6 +58,7 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
     private final PlayerRef playerRef;
     private final String mobId;
     private final MobBrowserPage.State browserState;
+    private final MobModelPreview.Control modelControl = new MobModelPreview.Control("#BossPortrait");
     private int variantIndex;
 
     public BossOverviewPage(@Nonnull PlayerRef playerRef, @Nonnull String mobId, MobBrowserPage.State browserState) {
@@ -68,7 +68,6 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
         this.browserState = browserState;
     }
 
-    /** Opens the boss page for bosses and the regular mob overview for everything else. */
     public static InteractiveCustomUIPage<?> forMob(@Nonnull PlayerRef playerRef, @Nonnull String mobId) {
         return forMob(playerRef, mobId, null);
     }
@@ -91,12 +90,21 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
             return;
         }
         render(cmd, events, boss);
+        MobModelPreview.show(cmd, "#BossPortrait", this, this.playerRef, ref, store, boss.representativeMobId());
+        this.modelControl.bind(events);
+    }
+
+    @Override
+    public void onDismiss(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store) {
+        MobModelPreview.clear(this.playerRef);
+        super.onDismiss(ref, store);
     }
 
     @Override
     public void handleDataEvent(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store,
                                 @Nonnull BossOverviewData data) {
         Player player = store.getComponent(ref, Player.getComponentType());
+        if (this.modelControl.handle(data.action, cmd -> this.sendUpdate(cmd, false))) return;
         if ("close".equals(data.action)) {
             this.close();
             return;
@@ -131,8 +139,7 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
     }
 
     private void render(@Nonnull UICommandBuilder cmd, @Nonnull UIEventBuilder events, @Nonnull BossInfo boss) {
-        String portrait = MobPortraitResolver.resolvePortraitPath(boss.representativeMobId());
-        cmd.set("#BossPortrait.Background", portrait != null ? portrait : MobPortraitResolver.FALLBACK_PORTRAIT_PATH);
+        MobPortraitResolver.show(cmd, "#BossPortrait", boss.representativeMobId());
         cmd.set("#BossName.Text", BossText.name(BossText.language(this.playerRef), boss));
 
         List<SpawnGroup> spawnGroups = addArenaLocation(boss, collectSpawns(boss));
@@ -167,7 +174,6 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
         }
     }
 
-    /** Spawn entry titles are locations ("The Deepworks"); use them when the boss has no location text. */
     private String locationFromSpawns(@Nonnull List<SpawnGroup> spawnGroups) {
         Set<String> locations = new LinkedHashSet<>();
         for (SpawnGroup group : spawnGroups) {
@@ -243,7 +249,6 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
                 setHeight(cmd, row, rowHeight);
                 height += rowHeight;
             }
-            // Each phase card carries an 8px gap below it.
             setHeight(cmd, selector, height + 8);
             sectionHeight += height + 8;
             index++;
@@ -288,7 +293,6 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
         return height;
     }
 
-    /** Spawns of every phase role, merged by group title and location. */
     private List<SpawnGroup> collectSpawns(@Nonnull BossInfo boss) {
         Map<String, Map<String, Set<String>>> merged = new LinkedHashMap<>();
         for (String member : boss.memberMobIds()) {
@@ -308,7 +312,6 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
         return groups;
     }
 
-    /** Same attribute rows as the mob overview, for the first phase of the selected difficulty. */
     private void renderAttributes(@Nonnull UICommandBuilder cmd, @Nonnull BossVariant variant) {
         String roleId = variant.phases().stream().map(BossPhase::roleId).filter(id -> id != null).findFirst().orElse(this.mobId);
         List<AttributeRow> rows = MobMetadataRegistry.lookup(roleId).attributes();
@@ -321,15 +324,10 @@ public class BossOverviewPage extends InteractiveCustomUIPage<BossOverviewPage.B
             String selector = "#AttributesList[" + i + "]";
             cmd.set(selector + " #AttributeLabel.Text", row.label() + ":");
             cmd.set(selector + " #AttributeValue.Text", row.value());
-            // Same sizing as the mob overview's attribute column.
             setHeight(cmd, selector, INFO_ROW_HEIGHT + Math.max(0, row.value().length() - 34) / 30 * 14);
         }
     }
 
-    /**
-     * Encounter bosses are fought in an arena rather than spawned by world rules, so the spawn data
-     * alone can be empty (the Gobliterator). Describe the arena under the boss location.
-     */
     private List<SpawnGroup> addArenaLocation(@Nonnull BossInfo boss, @Nonnull List<SpawnGroup> groups) {
         boolean encounter = boss.variants().stream().anyMatch(variant -> !variant.encounterId().equals(boss.representativeMobId()));
         if (!encounter) return groups;

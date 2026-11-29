@@ -16,13 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/**
- * Boss fights read from the game's EncounterManager files. An encounter that shows a boss bar is a
- * boss; its states are the fight phases, and the macros or actions that move between states carry
- * the health thresholds and the role the boss switches to. Each phase role's combat config lists
- * the attacks used in that phase. Everything is data driven, so new bosses show up automatically;
- * nicer wording can be layered on through server.lang (see BossText).
- */
 public final class BossRegistry {
     private static final Set<String> NON_PHASE_STATES = Set.of(
             "resetting", "waiting", "idle", "intro", "bossdead", "complete", "dead", "teardown");
@@ -42,7 +35,6 @@ public final class BossRegistry {
         return data().bosses;
     }
 
-    /** The boss a mob belongs to (its listed entry or any of its phase roles), or null. */
     public static BossInfo forMob(String mobId) {
         if (mobId == null) return null;
         return data().byMember.get(key(mobId));
@@ -53,7 +45,6 @@ public final class BossRegistry {
         return boss != null && boss.representativeMobId().equalsIgnoreCase(mobId);
     }
 
-    /** Phase roles of a boss other than the one the mob browser lists. */
     public static boolean isHiddenMember(String mobId) {
         BossInfo boss = forMob(mobId);
         return boss != null && !boss.representativeMobId().equalsIgnoreCase(mobId);
@@ -134,7 +125,6 @@ public final class BossRegistry {
         return memoryName != null ? memoryName : roleId;
     }
 
-    /** Phase roles plus helper roles of the same boss (Gobliterator intro and legs) found by their shared memory name. */
     private static Set<String> collectMembers(String bossKey, List<BossVariant> variants, Set<String> roleIds) {
         Set<String> members = new LinkedHashSet<>();
         Set<String> directories = new LinkedHashSet<>();
@@ -167,8 +157,6 @@ public final class BossRegistry {
                 || (hardFlag != null && hardFlag.isJsonPrimitive() && hardFlag.getAsJsonPrimitive().isBoolean()
                 && hardFlag.getAsBoolean());
     }
-
-    // ---- Encounter resolution -------------------------------------------------------------------
 
     private static Encounter resolveEncounter(String name, Map<String, ServerAssetRoots.JsonFile> files, int depth) {
         ServerAssetRoots.JsonFile file = files.get(name);
@@ -231,7 +219,6 @@ public final class BossRegistry {
         return found[0];
     }
 
-    /** Localization key of the boss bar, set inline or through an encounter parameter. */
     private static String bossBarName(Encounter encounter, Map<String, ServerAssetRoots.JsonFile> files) {
         String[] name = {null};
         walk(encounter.instructions, node -> {
@@ -252,8 +239,6 @@ public final class BossRegistry {
         });
         return value[0];
     }
-
-    // ---- Phases ---------------------------------------------------------------------------------
 
     private static List<BossPhase> readPhases(Encounter encounter, Map<String, ServerAssetRoots.JsonFile> files,
                                               Map<String, ServerAssetRoots.JsonFile> combatConfigs) {
@@ -370,8 +355,6 @@ public final class BossRegistry {
         return seconds[0];
     }
 
-    // ---- Attacks --------------------------------------------------------------------------------
-
     private static List<BossAttack> readAttacks(String roleId, Map<String, ServerAssetRoots.JsonFile> combatConfigs) {
         String configId = MobMetadataRegistry.inheritedRoleString(roleId, "_CombatConfig");
         ServerAssetRoots.JsonFile config = configId == null ? null : combatConfigs.get(configId);
@@ -387,14 +370,11 @@ public final class BossRegistry {
         return Collections.unmodifiableList(attacks);
     }
 
-    /** Combat config descriptions append AI scoring notes after the first sentence. */
     private static String firstSentence(String text) {
         if (text == null) return null;
         int end = text.indexOf(". ");
         return end > 0 ? text.substring(0, end + 1) : text;
     }
-
-    // ---- JSON helpers ---------------------------------------------------------------------------
 
     private static void walk(JsonElement element, Consumer<JsonObject> visitor) {
         if (element == null) return;
@@ -446,8 +426,6 @@ public final class BossRegistry {
         return mobId.toLowerCase(Locale.ENGLISH);
     }
 
-    // ---- Model ----------------------------------------------------------------------------------
-
     private record Data(List<BossInfo> bosses, Map<String, BossInfo> byMember) {
     }
 
@@ -458,11 +436,6 @@ public final class BossRegistry {
                               boolean invulnerable, boolean once) {
     }
 
-    /**
-     * @param key            stable id used for server.lang overrides, usually the memory name (Goblin_Gobliterator)
-     * @param nameKey        localization key of the boss bar name, if the encounter shows one
-     * @param encounterNotes developer notes on the encounter, shown when no description override exists
-     */
     public record BossInfo(String key, String representativeMobId, String nameKey, String encounterNotes,
                            String rewardId, List<BossVariant> variants, Set<String> memberMobIds) {
     }
@@ -470,10 +443,6 @@ public final class BossRegistry {
     public record BossVariant(String encounterId, boolean hardMode, List<BossPhase> phases) {
     }
 
-    /**
-     * @param trigger      what starts this phase, e.g. "At 67% health" or "Every 60s"
-     * @param healthWindow boss health range this phase covers, e.g. "67% - 34% health"
-     */
     public record BossPhase(String stateId, String roleId, String trigger, String healthWindow,
                             boolean invulnerable, String notes, List<BossAttack> attacks) {
     }
